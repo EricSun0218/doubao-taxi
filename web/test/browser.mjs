@@ -10,20 +10,20 @@ import {fileURLToPath} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
 
 const revision=clientBuild()
-const pictures=fileURLToPath(new URL('../../.local/画面/',import.meta.url))
-const records=fileURLToPath(new URL('../../.local/浏览器/',import.meta.url))
+const pictures=fileURLToPath(new URL('../../内部验收/画面/',import.meta.url))
+const records=fileURLToPath(new URL('../../内部验收/浏览器/',import.meta.url))
 export async function record(name,data){
   if(!/^[a-z0-9-]+$/.test(name))throw Error('invalid_evidence_name')
   await mkdir(records,{recursive:true})
   await writeFile(join(records,name+'.json'),JSON.stringify({...data,clientBuild:revision},null,2))
 }
-export async function withBrowser(run,{width=1366,height=768,channel='chrome',persistent=false,pickWording}={}){
+export async function withBrowser(run,{width=1366,height=768,channel='chrome',persistent=false,pickWording,voiceOptions,beforeLoad}={}){
   await mkdir(pictures,{recursive:true})
   const base=await realpath(tmpdir())
   const root=await realpath(await mkdtemp(join(base,'taxi-browser-')))
   let browser,server
   try{
-    server=await serve({port:0,root,persistent,assets,pickWording,report:()=>evidenceReport()})
+    server=await serve({port:0,root,persistent,assets,pickWording,voiceOptions,report:()=>evidenceReport()})
     browser=await chromium.launch({channel,headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream',
       '--disable-background-timer-throttling','--enable-unsafe-swiftshader','--mute-audio']})
     const page=await browser.newPage({viewport:{width,height},locale:'zh-CN',reducedMotion:'reduce'})
@@ -172,6 +172,7 @@ export async function withBrowser(run,{width=1366,height=768,channel='chrome',pe
       await until(()=>one('session').id!==id,8500,'fresh-session')
     }
     try{
+      if(beforeLoad)await beforeLoad(page)
       await load()
       await run({server,browser,freshSession,page,errors,notes,log,sent,until,one,load,shot,click,pcm:()=>({packets,bytes}),delay})
       if(errors.length)throw Error('browser_error')

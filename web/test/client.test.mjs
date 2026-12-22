@@ -298,7 +298,7 @@ test('An acknowledgement and later answer keep one playback id and release the m
 
 test('A local-only evaluation and a separate failed speech trial cannot look like a full live pass',()=>{
   const tests={count:4,passed:4}
-  const local={id:'date',build:'12345678',at:Date.now(),ok:true,version:'v9',backend:tests,client:tests,engine:tests,
+  const local={id:'date',build:'12345678',at:Date.now(),ok:true,version:'v9',backend:tests,client:tests,vendor:tests,
     execution:tests,direct:tests,game:{ok:true,orders:3,cards:11,max:1},media:{},paired:{},
     samples:[{id:'stream-01',ok:false,version:'v9',at:Date.now()}]}
   const output=labBody('scores',{report:{data:{local}}},{})

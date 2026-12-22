@@ -6,10 +6,11 @@ import { randomUUID } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { Shift,passengers } from './fares.mjs'
 import { Profiles } from './profile.mjs'
-import { memoryItemsFromDocuments, memoryDeletionChange } from '../engine/driver-data.mjs'
+import { memoryItemsFromDocuments, memoryDeletionChange } from '../vendor/qaa/examples/smart-cockpit/client/src/projections/memory-items.js'
 import { QualityStore,metrics } from './quality.mjs'
 import { mountVoice,defaultVoiceProvider } from './realtime.mjs'
 import { currentModel } from './deepseek.mjs'
+import { personas,defaultPersona } from './contracts.mjs'
 import { releases,inspect,evidenceReport } from './inspection.mjs'
 
 const build=stamp().build
@@ -29,6 +30,7 @@ export function dashboard(state) {
   return {version,vehicle,weather,music:{volume:m.volume,muted:m.muted,playing:m.playing,
       track:track(m.playlist[m.currentIndex]),catalog:m.playlist.map(track),source:m.source,favorites:m.favoriteIds,results:m.results.slice(0,6).map(track)},
     navigation:{status:n.status,destination:n.destination,waypoints:n.waypoints,strategy:n.strategy,
+      favorites:Object.values(n.favorites).filter(Boolean).map(({label,name})=>({label,name})),
       muted:n.voice.muted,broadcast:n.voice.broadcastMode,view:n.viewMode,meters:n.route?.distance,points:routePoints(n.route)},
     order:{status:f.status,preview:f.status==='awaiting_confirm'&&f.preview?{total:f.preview.total,fee:f.preview.deliveryFee,
         items:f.preview.items.map(i=>({name:i.name,quantity:i.quantity}))}:null,
@@ -48,21 +50,27 @@ class LocalSession {
   async open(voice,persona,variant){
     const {server}=this
     this.shift=await Shift.open({variant,driver:this.driver,profiles:server.profiles,
-      revision:server.quality.revision(server.quality.choose(this.driver)),persona: ['action','healer','sharp'].includes(persona)?persona:'action'})
+      revision:server.quality.revision(server.quality.choose(this.driver)),persona:Object.hasOwn(personas,persona)?persona:defaultPersona})
     const {ride}=this.shift
     this.ride=ride
+    ride.driving=false
     this.voice=await mountVoice(ride,{...server.voiceOptions,voice})
     this.voice.on('frame',e=>{
       if(e.type==='audio')this.push('voice',{frame:{type:e.type,id:e.id,pcm:e.pcm.toString('base64')}})
       else this.push('voice',{frame:e})
     })
     this.shift.on('progress',fare=>this.push('fare',{fare}))
+    ride.mailbox.on('change',change=>this.push('mailbox',{change,mailbox:ride.mailbox.snapshot()}))
     ride.on('committed',({names})=>{
       if(names.includes('food_preference')||names.includes('memory'))this.details().catch(()=>this.error('load_preferences_failed'))
     })
-    this.shift.drive.on('change',()=>this.route())
+    this.shift.drive.on('change',()=>{
+      if(!this.shift.started)ride.driving=false
+      this.route()
+    })
     ride.on('preview',preview=>this.push('preview',mapPreview(preview)))
     ride.on('state',state=>this.push('state',{state:dashboard(state)}))
+    ride.on('vehicle.sound',action=>this.push('vehicle.sound',{action}))
     ride.on('activity',activity=>{
       this.push('activity',{activity})
       if(activity.status==='skills_changed')this.details().catch(()=>this.error('load_skills_failed'))
@@ -90,7 +98,9 @@ class LocalSession {
     this.timer=setInterval(()=>{
       const now=performance.now(),dt=Math.min((now-this.lastTick)/1000,.3)
       this.lastTick=now
-      if(!this.socket || !this.active)return
+      if(!this.socket)return
+      ride.mailbox.tick(dt)
+      if(!this.shift.started)return
       const pose=this.shift.tick(dt)
       if(!pose.parked||!this.parked)this.push('drive',{pose})
       this.parked=pose.parked
@@ -110,12 +120,14 @@ class LocalSession {
     if(this.closed||this.socket)throw Error('session_unavailable')
     clearTimeout(this.expiry)
     this.socket=socket
+    if(resumed){this.boarding=false;this.depart()}
     this.lease=new AbortController()
     const {ride,voice}=this
+    voice.panelOpen=false
     this.push('session',{resume:this.token,resumed,active:this.active,id:ride.journal.id,
-      model:currentModel(),provider:voice.provider,voice:voice.voice,muted:voice.muted,connected:voice.ready,
-      persona:ride.persona,version:ride.version,passengers,
-      fare:this.shift.snapshot(),awaitingConsent:Boolean(ride.permission),state:dashboard(ride.snapshot()),trace:ride.journal.events.slice(-120),
+      model:currentModel(),...voice.profile(),muted:voice.muted,connected:voice.ready,
+      version:ride.version,passengers,
+      fare:this.shift.snapshot(),mailbox:ride.mailbox.snapshot(),awaitingConsent:Boolean(ride.permission),state:dashboard(ride.snapshot()),trace:ride.journal.events.slice(-120),
       jobs:[...this.jobs.values()].slice(-8),placeSearch:ride.placeSearch,metrics:metrics(ride.journal.events)})
     this.route()
     await this.details()
@@ -155,7 +167,12 @@ class LocalSession {
     await this.details()
     if(ok&&voice.ready)await voice.sync()
   }
-  async start(signal){
+  depart(){
+    if(!this.active||this.shift.started||this.boarding||this.awaitingAudio)return
+    this.shift.start()
+    this.ride.journal.record('drive.departed')
+  }
+  async start(signal,boarding){
     const {voice}=this
     clearTimeout(voice.retry)
     voice.setMuted(false)
@@ -173,7 +190,14 @@ class LocalSession {
       }
     }
     if(this.closed||signal.aborted||voice.muted||!voice.ready)return
-    if(!this.active){this.active=true;this.shift.start()}
+    // The browser can speak during pickup. Start the physical trip only
+    // after boarding AND the first frame has reached the voice connection.
+    if(!this.shift.started){
+      this.active=true
+      this.boarding=boarding===true
+      this.awaitingAudio=typeof boarding==='boolean'
+      this.depart()
+    }
     this.push('started')
   }
   async action(data){
@@ -182,10 +206,11 @@ class LocalSession {
     switch(data.type){
       case 'start':{
         this.opening=new AbortController()
-        try{await this.start(AbortSignal.any([this.lease.signal,this.opening.signal]))}
+        try{await this.start(AbortSignal.any([this.lease.signal,this.opening.signal]),data.boarding)}
         finally{this.opening=null}
         break
       }
+      case 'boarded':this.boarding=false;this.depart();break
       case 'mute':if(typeof data.value==='boolean')voice.setMuted(data.value);break
       case 'repairVoice':
         if(voice.ready&&!voice.muted){
@@ -194,9 +219,19 @@ class LocalSession {
         }
         break
       case 'interrupt':voice.interrupt();break
-      case 'config':await voice.configure({persona:data.persona,provider:data.provider,voice:data.voice});break
+      case 'config':await voice.configure({persona:data.persona,provider:data.provider,voice:data.voice,chatMode:data.chatMode});break
+      case 'panel':voice.panelOpen=data.open===true;break
+      case 'mail.read':ride.mailbox.read();break
+      case 'mail.send':{
+        const result=ride.mailbox.send(data.body)
+        this.push('mail.result',{ok:result.ok,content:result.content})
+        break
+      }
       case 'tap':{
         const operations={
+          seatPosition:['vehicle_seat_position',{seat:data.seat,action:data.action}],
+          seatHeat:['vehicle_comfort_control',{target:'seat_heater',seat:data.seat,action:'set',level:data.value}],
+          seatCool:['vehicle_comfort_control',{target:'seat_cooler',seat:data.seat,action:'set',level:data.value}],
           temperature:['vehicle_temperature_control',{action:'set',zone:data.zone||'driver',temperature:data.value}],
           strategy:['navigation_set_route_strategy',{strategy:data.value}],
           volume:['music_volume_control',{action:'set',volume:data.value}],
@@ -297,7 +332,10 @@ class LocalSession {
   }
   receive(packet,binary){
     if(binary){
-      if(this.active&&!this.closed)this.voice.audio(packet)
+      if(!this.closed&&this.active&&this.voice.audio(packet)&&this.awaitingAudio){
+        this.awaitingAudio=false
+        this.depart()
+      }
       return
     }
     let message

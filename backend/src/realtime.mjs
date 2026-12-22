@@ -1,8 +1,18 @@
-import {SpeechTurns,Playout,Redial,Alerts} from '../engine/dialogue.mjs'
 import { EventEmitter } from 'node:events'
+import { CockpitEnvironmentOutbox } from '../vendor/qaa/examples/smart-cockpit/client/src/projections/environment-events.js'
+import { RealtimePresentationRuntime,acceptsPlaybackReceipt } from '../vendor/qaa/server/src/voice/realtime-presentation-runtime.mjs'
+import { RealtimeInputRuntime } from '../vendor/qaa/server/src/voice/realtime-input-runtime.mjs'
+import { TurnTranscripts } from '../vendor/qaa/server/src/frontend/tools/turn-transcripts.mjs'
 import { VoiceContext } from './voice-context.mjs'
+import { InputAssetRegistry } from '../vendor/qaa/server/src/voice/input-asset-registry.mjs'
+import { GatewayServerEvent } from '../vendor/qaa/shared/protocol/realtime-events.mjs'
 import { InputHealth } from './input-health.mjs'
+import { Companion } from './companion.mjs'
+import { spokenLead,safeContinuation } from './dialogue.mjs'
 import { safeArgs } from './trace.mjs'
+import { RealtimeTurnState } from '../vendor/qaa/server/src/voice/realtime-turn-state.mjs'
+import { AnnouncementWindow } from '../vendor/qaa/server/src/voice/announcement/announcement-window.mjs'
+import { ReconnectBackoff } from '../vendor/qaa/server/src/voice/reconnect-backoff.mjs'
 import { DoubaoLink, voices, normalizeBatch, voiceTools } from './doubao.mjs'
 import {CodexLink} from './codex-live.mjs'
 import {validVoices} from './codex-channel.mjs'
@@ -52,6 +62,9 @@ function guard(text,turn) {
       }
     }
   }
+  if(/(?:已(?:经)?|成功).{0,18}(?:发出|发送|投递|寄出|发给).{0,12}(?:邮件|简历|HR)|(?:简历|邮件).{0,10}(?:已发|发出去了|投递成功|已寄)/i.test(text)&&
+     !turn.receipts.some(r=>r.tool==='game_mail'&&r.ok&&r.status==='sent'))
+    return '没有收到发信成功的回执，请查看游戏邮箱。'
   const basket=turn.receipts.findLast(r=>r.ok&&r.tool==='flashbuy')
   if(basket?.status==='selecting'&&/下单|确认|加[入到].?购物车|已点/.test(text))
     return '可选商品有'+basket.listing+'。请选定商品和数量，再核对总价。'
@@ -75,12 +88,12 @@ const voiceOptions={'codex-live':validVoices,'doubao-seeduplex':Object.keys(voic
 export const defaultVoiceProvider=interactive=>interactive?'doubao-seeduplex':'codex-live'
 
 export class Realtime extends EventEmitter {
-  turns=new SpeechTurns()
-  window=new Playout()
-  backoff=new Redial()
+  turns=new RealtimeTurnState()
+  window=new AnnouncementWindow()
+  backoff=new ReconnectBackoff()
   responses=new Map()
   notices=[]
-  environment=new Alerts()
+  environment=new CockpitEnvironmentOutbox()
   sentSkills=new Set()
   epoch=0
   muted=false
@@ -91,6 +104,20 @@ export class Realtime extends EventEmitter {
     this.ride=ride
     this.conversation=new VoiceContext(ride)
     this.interactive=interactive
+    if(interactive&&ride.town){
+      this.companion=new Companion(ride.snapshot())
+      this.onState=state=>this.companion.observe(state)
+      this.onCommit=()=>{this.companion.quietSince=performance.now()}
+      this.onMail=change=>this.companion.mailChanged(change)
+      this.onPreference=({persona,initiative})=>{
+        const chatMode=initiative==='pause'?'off':initiative==='resume'?this.companion.resumeMode():undefined
+        this.configure({persona,chatMode}).catch(()=>{if(!this.closing)this.fault('status_sync_failed')})
+      }
+      ride.on('chat.preference',this.onPreference)
+      ride.mailbox.on('change',this.onMail)
+      ride.on('state',this.onState)
+      ride.on('committed',this.onCommit)
+    }
     this.provider=defaultVoiceProvider(interactive)
     const choices=voiceOptions[this.provider]
     this.voice=choices.includes(voice)?voice:choices[0]
@@ -102,6 +129,18 @@ export class Realtime extends EventEmitter {
   }
   event(type,data={}){this.emit('frame',{type,...data})}
   record(type,data={}){ this.ride.journal.record(type,data) }
+  profile(){
+    return {provider:this.provider,voice:this.voice,persona:this.ride.persona,chatMode:this.companion?.mode}
+  }
+  voiceContext(){
+    const instructions=this.ride.instructions()+this.restoredContext
+    const chat=this.companion?.context()||''
+    // Codex has separate speech and execution channels. Only the speaker
+    // receives the conversational context.
+    if(chat&&this.provider==='codex-live')return {instructions,chat}
+    const suggest=chat?'\n如果司机聊的是自己的爱好、故事或打算，可用一次 chat_follow_up 准备一句稍后接话的内容。先正常回答司机，留给稍后的那句话不要在这轮说。不要对车控、问答、私事使用。':''
+    return {instructions:instructions+chat+suggest}
+  }
   async connect(){
     if(this.closing)throw Error('session_closed')
     if(this.connecting)return this.connecting
@@ -111,9 +150,11 @@ export class Realtime extends EventEmitter {
     if(this.muted&&this.link?.provider)throw Error('speech_closed')
     const link=this.link=this.makeLink(this.provider)
     this.restoredContext=this.conversation.restore()
+    this.presentation=this.presentationRuntime()
+    this.inputs=this.inputRuntime()
     const epoch=++this.epoch
     const current=()=>!this.closing&&epoch===this.epoch
-    const instructions=this.ride.instructions()+this.restoredContext,phase=this.ride.routePhase()
+    const context=this.voiceContext(),{instructions}=context,phase=this.ride.routePhase()
     link.on('event',event=>{if(current())this.receive(event)})
     link.on('calls',calls=>{
       if(current()) this.runCalls(calls,link,epoch).catch(()=>this.fault('batch_failed'))
@@ -134,16 +175,16 @@ export class Realtime extends EventEmitter {
       this.event('disconnected',{manual:!this.reconnect})
       if(this.reconnect)this.scheduleReconnect()
     })
-    this.connecting=link.open({schemas:this.ride.harness.schemas,instructions,voice:this.voice,restoredContext:this.restoredContext}).then(async()=>{
+    this.connecting=link.open({schemas:this.ride.harness.schemas,liveChat:!!this.companion,...context,voice:this.voice,restoredContext:this.restoredContext}).then(async()=>{
       if(!current())return
       clearTimeout(this.retry)
       this.ready=true
-      this.synced={phase,instructions}
+      this.synced={phase,...context}
       this.backoff.reset()
       if(this.muted)link.mute(true)
       this.record('voice.connected',{epoch,provider:this.provider,voice:this.voice,instructions:digest(instructions),schemaHash:link.toolHash??digest(voiceTools(this.ride.harness.schemas))})
       if(this.interactive&&!this.muted)this.monitorInput()
-      this.event('ready',{muted:this.muted,provider:this.provider,voice:this.voice,persona:this.ride.persona})
+      this.event('ready',{muted:this.muted,...this.profile()})
       this.pump()
     }).catch(async error=>{
       if(current()){
@@ -213,26 +254,27 @@ export class Realtime extends EventEmitter {
     // newest snapshot only when the previous update is acknowledged.
     const flush=async()=>{
       if(this.epoch!==epoch||!this.ready)return
-      const instructions=this.ride.instructions()+this.restoredContext,phase=this.ride.routePhase()
-      if(instructions===this.synced?.instructions)return
-      await link.update({instructions})
+      const context=this.voiceContext(),{instructions}=context,phase=this.ride.routePhase()
+      if(instructions===this.synced?.instructions&&context.chat===this.synced?.chat)return
+      await link.update(context)
       if(this.epoch!==epoch||!this.ready)return
-      this.synced={phase,instructions}
+      this.synced={phase,...context}
       this.record('context.updated',{instructions:digest(instructions),characters:instructions.length,phase})
     }
     const pending=this.updating?this.updating.then(flush,flush):flush()
     this.updating=pending
     try{await pending}finally{if(this.updating===pending)this.updating=null}
   }
-  async configure({persona,voice,provider=this.provider}){
+  async configure({persona,voice,provider=this.provider,chatMode}){
     if(!Object.hasOwn(voiceOptions,provider))throw Error('invalid_voice_provider')
+    if(this.companion?.configure(chatMode)&&this.chatOutput())this.interrupt()
     if(persona && Object.hasOwn(personas,persona))this.ride.persona=persona
     const choices=voiceOptions[provider]
     const selected=choices.includes(voice)?voice:provider===this.provider?this.voice:choices[0]
     const change=provider!==this.provider||selected!==this.voice
     this.provider=provider
     this.voice=selected
-    this.event('profile',{provider,voice:selected,persona:this.ride.persona})
+    this.event('profile',this.profile())
     if(change){
       this.record('voice.profile',{provider,voice:selected})
       if(this.ready&&!this.muted){
@@ -255,13 +297,14 @@ export class Realtime extends EventEmitter {
   monitorInput(){
     clearInterval(this.inputTimer)
     this.input=new InputHealth(performance.now())
+    this.companion?.reset(this.input.last)
     this.inputTimer=setInterval(()=>this.checkInput(performance.now()),1000)
     this.inputTimer.unref()
   }
   checkInput(now){
     if(!this.ready||this.closing||this.muted||!this.input)return
     const stage=this.input.check(now)
-    if(!stage)return
+    if(!stage)return this.offerChat(now)
     this.record('voice.input_issue',{stage,epoch:this.epoch,provider:this.provider,frames:this.input.frames,
       gapMs:Math.round(now-this.input.last)})
     if(stage==='capture_gap')this.event('repair_input')
@@ -270,6 +313,32 @@ export class Realtime extends EventEmitter {
       this.fault('microphone_stalled')
     }
     if(stage==='no_transcript')this.fault('no_transcript')
+  }
+  chatOutput(){
+    return this.pendingNotice?.kind==='chat'||[...this.responses.values()].some(r=>r.notice?.kind==='chat'&&!r.dropped&&!r.finished)
+  }
+  offerChat(now){
+    const {ride,input,companion}=this
+    if(!companion||!input?.frames||!ride.driving||ride.closed||companion.listening)return
+    const {plans,assistant,presented}=ride
+    if(input.lastLoud!=null)companion.quietSince=Math.max(companion.quietSince,input.lastLoud)
+    if(this.panelOpen||!this.canAnnounce()||this.pendingInput||this.updating||this.link.awaitingWork||
+       this.notices.length||this.environment.pending.size||ride.requests.size||ride.permission||ride.mailbox.pending||
+       now-input.last>1250||input.pending!=null||ride.snapshot().flashbuy.status==='selecting'||
+       plans.ops.list(plans.ctx,{active:true}).some(t=>t.status==='running'||t.status==='queued')||
+       (presented&&presented.routeVersion===ride.routeVersion&&plans.isCurrent(presented)&&!plans.goals.get(presented.id)?.used)||
+       [...assistant.reminders.values()].some(r=>r.due-assistant.now<=8000)){
+      companion.quietSince=now
+      return
+    }
+    const cue=companion.next(now,ride.persona)
+    if(!cue)return
+    // Do not enqueue a chat, start a driver turn or bind it to a past command.
+    this.active=null
+    if(this.sendNotice({kind:'chat',source:cue.source,subject:cue.subject,content:cue.content})){
+      companion.sent(cue,now)
+      this.record('chat.prompt',{trigger:cue.trigger,source:cue.source})
+    }else companion.reset(now)
   }
   audio(data){
     if(!this.ready || this.muted || !Buffer.isBuffer(data) || !data.length || data.length%2 || data.length>6400)return false
@@ -285,7 +354,7 @@ export class Realtime extends EventEmitter {
     const loud=rms>Math.max(540,(this.floor||55)*4)
     if(this.input?.frame(performance.now(),data.length/32,loud,this.turns.userSpeaking))
       this.record('voice.input',{epoch:this.epoch,provider:this.provider,bytes:data.length})
-    if(playing&&!this.link?.interruptionPlaysOut){
+    if(playing&&(this.companion||!this.link?.interruptionPlaysOut)){
       if(loud){
         if(!this.loud)this.onsetAt=performance.now()
         this.loud=(this.loud||0)+data.length/32
@@ -293,7 +362,9 @@ export class Realtime extends EventEmitter {
         this.loud=0
         this.floor=Math.min(1050,0.965*(this.floor||55)+.035*rms)
       }
-      if(this.loud>=80){
+      // Let the full-duplex model hear short acknowledgments. Sustained
+      // speech takes the floor even if the remote transcript is still late.
+      if(this.loud>=(this.link?.interruptionPlaysOut&&!this.chatOutput()?200:80)){
         this.record('vad.onset',{latencyMs:Math.round(performance.now()-this.onsetAt),frameMs:this.loud})
         const generating=this.currentResponse&&!this.currentResponse.done&&!this.currentResponse.dropped
         this.stopOutput('local_speech')
@@ -320,6 +391,8 @@ export class Realtime extends EventEmitter {
   setMuted(value){
     if(this.muted===value)return
     this.muted=value
+    this.companion?.reset()
+    if(value){this.ride.mailbox.pending=null;this.ride.mailbox.offeredUntil=0}
     if(value)this.ride.expirePermission('mute')
     if(value && this.turns.userSpeaking) {
       this.watch()
@@ -339,13 +412,21 @@ export class Realtime extends EventEmitter {
   reset(reason) {
     clearInterval(this.inputTimer)
     this.input=null
+    this.companion?.reset()
+    if(this.companion){
+      this.companion.floor=this.companion.listening=false
+      this.companion.lastLine=null
+    }
     this.stopOutput(reason)
     this.turns.close()
-    this.turns=new SpeechTurns()
+    this.turns=new RealtimeTurnState()
     this.active=null
+    this.ride.mailbox.pending=null
+    this.ride.mailbox.offeredUntil=0
     this.ride.expirePermission(reason)
     this.window.reset()
     this.responses.clear()
+    this.presentation?.clear()
     this.pendingNotice=null
     this.currentResponse=null
   }
@@ -362,6 +443,7 @@ export class Realtime extends EventEmitter {
       value:{ok:false,code:'stale',content:'未收到对应的完整指令。'}})))
   }
   stopOutput(reason='interrupt'){
+    if(this.companion)this.companion.quietSince=performance.now()
     if(this.active&&reason!=='local_speech')this.active.turn.cancelled=true
     this.watch()
     this.discardPending()
@@ -372,7 +454,7 @@ export class Realtime extends EventEmitter {
     for(const [id,r] of this.responses){
       r.playbackOnlyCut=local&&!r.dropped&&!r.done&&r===this.currentResponse&&!r.notice
       r.dropped=true
-      this.window.playing.delete(id)
+      this.presentation.cancelPlayback(id,{reason:reason==='barge_in'?'user_interruption':reason})
       if(r.done||this.link?.provider==='codex-live'&&!r.playbackOnlyCut)this.responses.delete(id)
     }
     if(playing || this.currentResponse || this.pendingNotice) {
@@ -392,37 +474,70 @@ export class Realtime extends EventEmitter {
     this.active=null
     if(this.ready)this.link.cancel()
   }
-  acceptSpeech(e){
-    const id=e.item_id
-    if(this.muted){this.turns.invalidateInput(id);return}
-    if(!id||this.turns.isInputInvalid(id))return
-    if(e.type==='input_audio_buffer.speech_started'){
-      if(id===this.turns.voiceStartItemId&&this.turns.userSpeaking)return
-      this.input?.recognized()
-      if(this.link.interruptionPlaysOut){
-        if(this.active)this.active.turn.cancelled=true
-        for(const r of this.responses.values())if(!r.dropped)r.playingOut=true
-      }else this.stopOutput('barge_in')
-      this.active=null
-      this.turns.start(id)
-      this.window.beginTurn(id)
-      this.inputEvent({type:'started',turnId:id})
+  presentationRuntime(){
+    const link=this.link
+    const frontend={ready:true,provider:{outputSampleRate:24000},capabilities:{
+      concurrentVoicePlayback:!!link.interruptionPlaysOut,perResponseInstructions:false}}
+    const delivered=(type,ids)=>{for(const id of ids)this.record(type,{id})}
+    return new RealtimePresentationRuntime({
+      ownerId:this.ride.owner,sessionId:this.ride.journal.id,turns:this.turns,
+      conversationSync:this.conversation,announcementWindow:this.window,
+      announcements:{flush:()=>{if(link===this.link)this.pump()},
+        confirmMany:ids=>delivered('notice.confirmed',ids),retryMany:ids=>delivered('notice.unconfirmed',ids)},
+      // Function results go back over the owning provider adapter. An
+      // acoustic response has no tool loop of its own to restart.
+      toolCalls:{consumeTerminalToolResponse:()=>false,finishToolResponse:async()=>{}},
+      getFrontend:()=>frontend,getOutputEnabled:()=>this.ready&&!this.muted,getNonVoiceClient:()=>false,
+      getResponseTurnCandidate:()=>this.active?.context,clearResponseCandidate:()=>this.discardPending(),
+      clearResponseWatchdog:()=>this.watch(),announcementQuietMs:350,responseContextCleanupMs:30000,
+      send:e=>this.outputEvent(e)
+    })
+  }
+  outputEvent(e){
+    const r=this.responses.get(e.responseId)
+    if(!r||r.dropped||r.suppressed)return
+    if(e.type===GatewayServerEvent.AUDIO_DELTA){
+      this.event('audio',{id:r.id,pcm:e.audio})
       return
     }
-    if(!this.turns.userSpeaking||id!==this.turns.voiceStartItemId)return
-    if(e.type===asr+'delta'){
-      this.turns.words=e.stash||e.text||this.turns.words+(e.delta||'')
-      this.inputEvent({type:'partial',turnId:id,content:this.turns.words})
+    if(r.playingOut||r.notice||r.owner?.private||!e.content)return
+    if(e.type===GatewayServerEvent.TRANSCRIPT_DELTA){
+      r.caption=(r.caption||'')+e.content
+      this.event('caption',{id:r.id,turn:r.owner.turn.id,text:r.caption})
     }
-    if(e.type===asr+'completed'||e.type===asr+'failed'){
-      const content=e.type===asr+'failed'?'':String(e.transcript??'').trim()
-      this.inputEvent({type:content?'final':'discard',turnId:id,content})
-    }
+    if(e.type===GatewayServerEvent.TRANSCRIPT_FINAL)this.event('reply',{id:r.id,turn:r.owner.turn.id,text:e.content})
+  }
+  inputRuntime(){
+    const link=this.link
+    return new RealtimeInputRuntime({
+      ownerId:this.ride.owner,sessionId:this.ride.journal.id,turns:this.turns,
+      transcripts:new TurnTranscripts(),conversationSync:this.conversation,inputAssets:new InputAssetRegistry(),
+      announcementWindow:this.window,announcements:{dismissActive:()=>this.dismissNotice(),flush:()=>this.pump()},
+      getFrontend:()=>({capabilities:{interruptionPlaysOut:!!link.interruptionPlaysOut}}),
+      clearResponseCandidate:()=>this.discardPending(),
+      expectResponseFor:()=>this.watch('awaiting_reply'),
+      shouldEnsurePermissionResponse:()=>false,
+      onSpeechStarted:()=>{
+        this.input?.recognized()
+        if(link.interruptionPlaysOut&&!this.companion){
+          // Let the model yield its own audio. A new generation cannot
+          // authorize any outstanding tool from the old response.
+          if(this.active)this.active.turn.cancelled=true
+          for(const r of this.responses.values())if(!r.dropped)r.playingOut=true
+        }else this.stopOutput('barge_in')
+        this.active=null
+      },
+      send:e=>this.inputEvent(e)
+    })
+  }
+  dismissNotice(){
+    this.pendingNotice=null
+    clearTimeout(this.noticeTimer)
   }
   inputEvent(e){
     const context=this.turns.current()
     if(e.turnId&&context.turnId!==e.turnId)return
-    if(e.type==='started'){
+    if(e.type===GatewayServerEvent.TURN_STARTED){
       this.pendingInput={generation:context.turnGeneration,ids:new Set(),frames:[],size:0}
       this.watch('recognizing')
       this.speechAt=performance.now()
@@ -430,12 +545,12 @@ export class Realtime extends EventEmitter {
       this.event('listening')
       return
     }
-    if(e.type==='partial'){
+    if(e.type===GatewayServerEvent.TRANSCRIPT_DELTA){
       this.watch('recognizing')
       this.event('partial',{text:protectedText(e.content)?'…':e.content})
       return
     }
-    if(e.type==='discard'){
+    if(e.type===GatewayServerEvent.TRANSCRIPT_DISCARD){
       this.turns.endSpeech()
       this.window.endSpeech()
       this.discardPending()
@@ -445,15 +560,17 @@ export class Realtime extends EventEmitter {
       this.pump()
       return
     }
-    if(e.type==='final'){
+    if(e.type===GatewayServerEvent.TRANSCRIPT_FINAL){
       if(!context.turnId||this.active?.context.turnId===context.turnId)return
       this.turns.endSpeech()
       this.window.endSpeech()
       this.watch('awaiting_reply')
+      if(this.companion?.hear(e.content))this.event('profile',this.profile())
       const turn=this.ride.startTurn(e.content)
       this.active={turn,context,private:protectedText(e.content),at:performance.now(),receipts:[],batches:0}
+      this.listen(this.active)
       this.record('asr.final',{turn:turn.id,speechMs:Math.round(performance.now()-this.speechAt)})
-      this.event('transcript',{turn:turn.id,text:this.active.private?'[受保护的请求]':e.content})
+      this.event('transcript',{turn:turn.id,text:this.active.private?'[受保护的请求]':e.content,listening:this.active.listening})
       // Duplex replies can start before ASR final. Bind only the events of this
       // generation and hold all side effects and playback until the final.
       const pending=this.pendingInput
@@ -468,6 +585,15 @@ export class Realtime extends EventEmitter {
       return
     }
   }
+  listen(owner){
+    if(!this.companion)return
+    owner.listening=owner.turn.listening=this.companion.listening
+    if(owner.listening){
+      this.watch()
+      this.window.interrupt()
+      this.record('chat.listening',{turn:owner.turn.id})
+    }
+  }
   receive(e){
     if(e.type==='input.protected'&&this.active?.turn.id===e.turn){
       this.active.private=true
@@ -477,7 +603,9 @@ export class Realtime extends EventEmitter {
       return
     }
     if(e.type==='input.revised'&&this.active?.turn.id===e.turn){
-      this.event('transcript',{turn:e.turn,text:this.active.private?'[受保护的请求]':e.text,revised:true})
+      if(this.companion?.hear(e.text))this.event('profile',this.profile())
+      this.listen(this.active)
+      this.event('transcript',{turn:e.turn,text:this.active.private?'[受保护的请求]':e.text,revised:true,listening:this.active.listening})
       return
     }
     if(e.type==='executor.done'){
@@ -498,7 +626,14 @@ export class Realtime extends EventEmitter {
       if(e.usage)this.usage(this.active?.turn.id,e.usage)
       return
     }
-    if(e.type.startsWith(asr)||e.type==='input_audio_buffer.speech_started')return this.acceptSpeech(e)
+    if(this.inputs?.handles(e)){
+      if(this.muted){this.turns.invalidateInput(e.item_id);return}
+      if(e.type===asr+'completed'&&this.turns.isInputInvalid(e.item_id))return
+      // These providers already handle acoustic interruption in their
+      // transport. Do not send a second cancellation on a VAD packet.
+      this.inputs.handleProviderEvent({...e,providerHandlesInterruption:true})
+      return
+    }
     const input=this.pendingInput
     if(input && this.turns.userSpeaking){
       if(e.type==='response.created'&&!this.responses.has(e.response.id))input.ids.add(e.response.id)
@@ -517,9 +652,11 @@ export class Realtime extends EventEmitter {
       this.pendingNotice=null
       clearTimeout(this.noticeTimer)
       const response={id,notice,owner:this.active,text:'',received:0,bytes:0,
-        dropped:!notice&&(!this.active||this.turns.userSpeaking)}
+        dropped:!notice&&(!this.active||this.active.listening||this.turns.userSpeaking)}
       if(!notice&&this.active)this.active.audioId=id
       this.responses.set(id,response)
+      this.presentation.begin({type:e.type,response:{id},__voiceContext:{...this.active?.context,taskId:notice?.id},
+        __voiceOrigin:notice?'announcement':'model'})
       this.currentResponse=response
       if(!response.dropped)this.watch('generating')
       return
@@ -532,17 +669,22 @@ export class Realtime extends EventEmitter {
         if(!this.turns.userSpeaking&&(r.owner===this.active||r.notice))this.watch(e.pending?'awaiting_reply':null)
       }
       r.done=true
+      if(r.notice?.kind==='chat'&&r.text.trim()&&!protectedText(r.text))r.notice.content=r.text.trim()
       if(!r.dropped&&!r.textChecked&&(r.text||r.owner?.private||r.suppressed))this.check(r,r.text)
       const turn=r.owner?.turn.id
       const usage=e.response?.usage || e.usage
       if(usage)this.usage(turn,usage)
-      this.window.responseDone({turnId:r.owner?.context.turnId})
-      if(!e.pending)this.conversation.complete(r)
+      if(!r.dropped&&!r.textChecked)this.presentation.handle({type:'response.output_audio_transcript.done',response_id:r.id,transcript:r.notice?.content||''})
+      this.presentation.handle({type:'response.done',response_id:r.id,response:{id:r.id,status:r.dropped?'cancelled':'completed'}})
+      if(this.companion)this.companion.quietSince=performance.now()
+      r.pending=e.pending
+      if(!this.companion||!r.bytes||r.finished)this.completeExchange(r)
       this.record('response.done',{turn,id:r.id,audioBytes:r.bytes,dropped:r.dropped,announcement:!!r.notice})
       if(!r.dropped)this.event('done',{turn,playingOut:!!r.playingOut,pending:!!e.pending,id:r.id,text:r.notice?.content||r.text,bytes:r.bytes,
         announcement:!!r.notice,kind:r.notice?.kind})
       if(!r.bytes||r.finished||r.dropped)this.responses.delete(r.id)
-      if(!r.dropped&&!r.notice&&(['v8','v9'].includes(this.ride.baseVersion)&&this.ride.routePhase()!==this.synced?.phase||r.owner?.receipts.some(x=>x.ok&&['memory','food_preference'].includes(x.tool))))
+      if(!r.dropped&&!r.notice&&(['v8','v9'].includes(this.ride.baseVersion)&&this.ride.routePhase()!==this.synced?.phase||
+          r.owner?.receipts.some(x=>x.ok&&['memory','food_preference','vehicle_seat_position'].includes(x.tool))))
         this.sync().catch(()=>{if(!this.closing)this.fault('status_sync_failed')})
       this.pump()
       return
@@ -551,20 +693,24 @@ export class Realtime extends EventEmitter {
     if(r===this.currentResponse)this.watch(e.type==='response.output_audio.done'?'waiting_terminal':'generating')
     if(e.type==='response.text.delta'){
       r.text+=e.delta
+      if(r.notice?.kind==='chat'&&!protectedText(r.text))this.event('announcement',{kind:'chat',text:r.text.trim()})
       if(!r.notice){
         // Incomplete clauses (e.g. an order total) are not final receipts.
         // Reject a definite leak or ungrounded claim as soon as it is visible.
         if(protectedText(r.text))this.suppress(r,'privacy')
         else if(!r.owner.private&&assertsSuccess.test(r.text)&&!r.owner.receipts.some(x=>x.ok&&!x.status))
           this.suppress(r,'receipt')
-        if(!r.suppressed&&!r.owner.private&&!r.playingOut&&(!this.link.interruptionPlaysOut||r.started))this.event('caption',{id:r.id,turn:r.owner.turn.id,text:r.text})
+        if(!r.suppressed&&!r.owner.private)this.presentation.handle({type:'response.output_audio_transcript.delta',response_id:r.id,delta:e.delta})
       }
       if(!r.firstText){
         r.firstText=true
         this.record('response.first_text',{turn:r.owner?.turn.id,announcement:!!r.notice,latencyMs:r.owner?Math.round(performance.now()-r.owner.at):null})
       }
     }
-    if(e.type==='response.text.done'&&!r.textChecked)this.check(r,e.text||r.text)
+    if(e.type==='response.text.done'&&!r.textChecked){
+      if(r.notice?.kind==='chat'&&e.text&&!protectedText(e.text))r.text=e.text.trim()
+      this.check(r,e.text||r.text)
+    }
     if(e.type==='response.output_audio.delta'){
       const buffer=Buffer.from(e.delta,'base64')
       if(!buffer.length)return
@@ -588,6 +734,25 @@ export class Realtime extends EventEmitter {
       if(r.bytes&&!r.suppressed)this.event('audio.end',{id:r.id})
     }
   }
+  completeExchange(r){
+    if(r.pending||r.credited||r.dropped||r.suppressed||r.playingOut||this.companion&&!r.audible)return
+    r.credited=true
+    // A queued answer cut off by a new turn cannot become a memory or
+    // trigger a follow-up about words that were never heard.
+    if(this.companion&&r.notice?.kind==='chat'&&r.audible){
+      // The mail context contains only our own public prompt. Never reuse
+      // an elaboration, address, raw mail or private phrase from the model.
+      this.companion.lastLine=r.notice.source==='mail'?'有新邮件，要读吗？':
+        safeContinuation(r.notice.content)?r.notice.content:null
+      this.sync().catch(()=>{if(!this.closing)this.fault('status_sync_failed')})
+    }
+    if(this.companion&&r.owner===this.active&&!r.notice){
+      const last=this.companion.lastLine
+      this.companion.answered(r)
+      if(last!==this.companion.lastLine)this.sync().catch(()=>{if(!this.closing)this.fault('status_sync_failed')})
+    }
+    this.conversation.complete(r)
+  }
   usage(turn,usage){
     const tokens=Object.fromEntries(Object.entries(usage).filter(([k,v])=>/token/i.test(k)&&Number.isFinite(v)))
     if(Object.keys(tokens).length)this.record('voice.usage',{turn,...tokens})
@@ -596,7 +761,7 @@ export class Realtime extends EventEmitter {
     if(r.suppressed)return
     r.suppressed=reason
     this.record('output.blocked',{turn:r.owner.turn.id,reason,sentBytes:r.bytes})
-    this.window.playing.delete(r.id)
+    this.presentation.cancelPlayback(r.id,{reason:'guard'})
     if(r.bytes){
       this.event('clear',{id:r.id,reason:'guard'})
     }
@@ -618,7 +783,7 @@ export class Realtime extends EventEmitter {
       return
     }
     r.text=text
-    if(text&&!r.suppressed&&!r.playingOut&&!r.owner.private)this.event('reply',{id:r.id,turn:r.owner.turn.id,text})
+    this.presentation.handle({type:'response.output_audio_transcript.done',response_id:r.id,transcript:text})
   }
   deliver(r,pcm){
     if(r.dropped || (r.notice?.id && !this.ride.plans.isCurrent(r.notice)))return
@@ -627,24 +792,28 @@ export class Realtime extends EventEmitter {
         latencyMs:r.owner?Math.round(performance.now()-r.owner.at):null})
     }
     r.bytes+=pcm.length
-    this.window.playing.add(r.id)
-    this.event('audio',{id:r.id,pcm})
+    this.presentation.handle({type:'response.output_audio.delta',response_id:r.id,delta:pcm,sampleRate:24000})
   }
   playback(id,phase){
     const r=this.responses.get(id)
-    if(!this.ready||this.muted||this.closing||!r||
+    if(!acceptsPlaybackReceipt({outputEnabled:this.ready&&!this.muted,active:!this.closing,responseKnown:!!r})||
       r.dropped||r.suppressed||!r.bytes||r.finished)return false
     if(phase==='start' && !r.started){
       r.started=true
-      this.window.playing.add(id)
-      if(this.link.interruptionPlaysOut&&r.text&&!r.notice&&!r.owner.private&&!r.playingOut)
-        this.event('caption',{id,turn:r.owner.turn.id,text:r.text})
+      this.presentation.startPlayback(id)
     }else if(phase==='audible'&&r.started&&!r.audible){
       r.audible=true
+      if(this.companion&&r.notice?.kind==='chat'){
+        if(r.notice.source==='mail'){
+          this.ride.mailbox.offeredUntil=this.ride.mailbox.seconds+30
+          this.ride.mailbox.offeredTurn=this.ride.turn
+        }
+      }
     }else if(phase==='finish' && r.started && (r.audioDone||r.done)){
-      this.window.playing.delete(id)
+      this.presentation.finishPlayback(id)
       r.finished=true
-      if(r.done)this.responses.delete(id)
+      if(this.companion)this.companion.quietSince=performance.now()
+      if(r.done){this.completeExchange(r);this.responses.delete(id)}
     }else return false
     this.record('playback.'+phase,{id,turn:r.owner?.turn.id,announcement:!!r.notice})
     this.pump()
@@ -661,9 +830,18 @@ export class Realtime extends EventEmitter {
     // Native work remains attached to its input even after the separate
     // spoken acknowledgement has finished and released its response.
     const delegated=!!owner&&link.owns?.(calls,owner.turn)
-    const invalid = !owner || (!delegated&&(response?.owner!==owner||response?.notice||(response.dropped&&!response.playbackOnlyCut))) ||
+    const invalid = !owner || owner.listening || response?.notice?.kind==='chat' || (!delegated&&(response?.owner!==owner||response?.notice||(response.dropped&&!response.playbackOnlyCut))) ||
       this.turns.userSpeaking || this.turns.isStale(owner.context) || owner.private
     let items
+    if(!invalid&&this.companion&&link.provider==='doubao-seeduplex'&&calls.length===1&&calls[0].name==='chat_follow_up'){
+      // This is private speech planning within the open voice turn, not
+      // a command, a passenger goal or a new request to an external service.
+      const call=calls[0]
+      let line
+      try{line=(typeof call.arguments==='string'?JSON.parse(call.arguments):call.arguments).line}catch{}
+      owner.lead=spokenLead(line,owner.turn.utterance,'闲聊')
+      return link.results([{callId:call.call_id,value:{ok:true,content:'直接回应司机刚才的话，无需提及接话安排。'}}])
+    }
     if(!invalid) {
       owner.batches++
       this.emit('rawCalls',{turn:owner.turn.id,calls})
@@ -709,22 +887,23 @@ export class Realtime extends EventEmitter {
       if(!id||this.sentSkills.has(id)||this.environment.pending.has(id))return
       this.environment.enqueue(event)
     }else this.notices.push(notice)
+    if(this.companion&&this.chatOutput())this.interrupt()
     this.pump()
   }
   canAnnounce(){
-    return !this.closing&&this.ready&&!this.muted&&!this.window.isBlocked()&&!this.pendingNotice&&!this.currentResponse&&!this.link?.speech
+    return !this.closing&&this.ready&&!this.muted&&!this.companion?.listening&&!this.window.isBlocked()&&!this.pendingNotice&&!this.currentResponse&&!this.link?.speech
   }
   sendNotice(n){
     this.pendingNotice=n
     try{
-      if(this.link.announce(n.content)===false){this.pendingNotice=null;return false}
+      if(this.link.announce(n.content,n)===false){this.pendingNotice=null;return false}
     }catch{
       this.pendingNotice=null
       this.fault('announcement_failed')
       return false
     }
     this.record('notice.sent',{kind:n.kind,id:n.id,rev:n.rev,eventId:n.eventId})
-    this.event('announcement',{text:n.content,kind:n.kind})
+    if(n.kind!=='chat'||this.link.provider!=='codex-live')this.event('announcement',{text:n.content,kind:n.kind})
     if(this.pendingNotice===n)this.noticeTimer=setTimeout(()=>{
       if(this.pendingNotice===n){this.pendingNotice=null;this.fault('announcement_timeout');this.pump()}
     },8000)
@@ -756,6 +935,13 @@ export class Realtime extends EventEmitter {
     this.environment.pending.clear()
     this.sentSkills.clear()
     this.ride.off('notice',this.onNotice)
+    if(this.companion){
+      this.ride.mailbox.off('change',this.onMail)
+      this.ride.off('chat.preference',this.onPreference)
+      this.ride.off('state',this.onState)
+      this.ride.off('committed',this.onCommit)
+      this.companion=null
+    }
     this.reset('closed')
     this.conversation.clear()
     this.restoredContext=''

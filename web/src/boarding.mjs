@@ -144,24 +144,55 @@ export function boarding(cab,models,avatars,shadowMaterial,game){
   seat.position.z+=.085
   // Continue the sill and the side trim just behind the front seat.
   // They stay attached to the cab when the front door swings away.
-  const side=new T.Mesh(door.geometry,door.material)
-  side.position.copy(door.position)
-  side.position.z+=1.438
-  const glass=cab.getObjectByName('Window_Right')
-  const pane=new T.Mesh(glass.geometry,glass.material)
-  pane.position.copy(glass.position)
-  side.add(pane)
+  const seatedOrigin=seat.position.clone()
+  for(const key of ['Left','Right']){
+    const source=cab.getObjectByName(key+'Door')
+    const side=new T.Mesh(source.geometry,source.material)
+    side.position.copy(source.position)
+    side.position.z+=1.438
+    const pane=cab.getObjectByName('Window_'+key).clone()
+    pane.name='Window_Rear'+key
+    // The rear window starts at a straight B-pillar, not the sloping windscreen.
+    pane.geometry=new T.BoxGeometry(.002,.698,1.316).translate(0,.341,.004)
+    pane.children[0].geometry=new T.BoxGeometry(.006,.006,1.316).translate(0,.02,-.022)
+    pane.children[0].name='GlassEdge_Rear'+key
+    side.add(pane)
+    cab.add(side)
+  }
+  // These seats can be seen by looking over the shoulder. Keep the front
+  // door choreography independent of who occupies the rear row.
+  const row=['Left','Right'].map((key,i)=>{
+    const rear=seat.clone()
+    rear.traverse(part=>{
+      part.name=part.name.replace('Passenger','Rear'+key)
+      part.userData={}
+    })
+    if(!i)rear.getObjectByName('Buckle_RearLeft').position.x*=-1
+    rear.position.set(i?.426:-.426,.741,1.124)
+    cab.add(rear)
+    return rear
+  })
   const floor=cab.getObjectByName('Cabin')
   const sill=new T.Mesh(floor.geometry,floor.material)
   sill.position.z=1.55
   const trim=new T.MeshStandardMaterial({color:0xdab99b})
   const post=new T.Mesh(new T.BoxGeometry(.116,.79,.135),trim)
   post.position.set(.894,1.46,.47)
-  const corner=new T.Mesh(new T.BoxGeometry(2,1.58,.12),trim)
-  corner.position.set(0,1.05,1.86)
+  const left=post.clone()
+  left.position.x*=-1
+  const corner=new T.Mesh(new T.BoxGeometry(2,.9,.12),trim)
+  corner.position.set(0,.71,1.86)
+  const rearGlass=new T.Mesh(new T.PlaneGeometry(1.9,.74),
+    new T.MeshBasicMaterial({color:0x85c9ee,transparent:true,opacity:.26,depthWrite:false,side:T.DoubleSide}))
+  rearGlass.position.set(0,1.46,1.81)
+  const pillar=new T.Mesh(new T.BoxGeometry(.23,.77,.14),trim)
+  pillar.position.set(.86,1.465,1.82)
+  const opposite=pillar.clone()
+  opposite.position.x*=-1
+  cab.add(rearGlass,pillar,opposite)
   const roof=new T.Mesh(new T.BoxGeometry(1.92,.08,1.46),trim)
   roof.position.set(0,1.83,1.17)
-  cab.add(side,sill,post,corner,roof)
+  cab.add(sill,post,left,corner,roof)
   const passengers=new Map()
   const shade=new T.Mesh(new T.PlaneGeometry(1.14,.8),shadowMaterial)
   shade.rotation.x=-Math.PI/2
@@ -185,7 +216,7 @@ export function boarding(cab,models,avatars,shadowMaterial,game){
   function reset(){
     game.classList.remove('boarding')
     notice.remove()
-    current?.root.removeFromParent()
+    for(const rider of passengers.values())rider.root.removeFromParent()
     door.rotation.y=0
     shade.visible=false
     current=session=null
@@ -196,19 +227,31 @@ export function boarding(cab,models,avatars,shadowMaterial,game){
   function seated(m){
     current.pose(m)
     if(current.root.parent!==seat)seat.add(current.root)
-    current.root.position.sub(seat.position)
+    current.root.position.sub(seatedOrigin)
     shade.visible=false
     door.rotation.y=0
+  }
+  function occupant(kind){
+    if(!passengers.has(kind))passengers.set(kind,passenger(models[kind],kind))
+    return passengers.get(kind)
+  }
+  function rearPassenger(i){
+    const rider=occupant(order[i].model)
+    rider.pose(final)
+    row[i-1].add(rider.root)
+    rider.root.position.sub(seatedOrigin)
   }
   function begin(data){
     if(session===data.id)return
     reset()
     session=data.id
     order=data.passengers
-    const kind=order[0].model
-    if(!passengers.has(kind))passengers.set(kind,passenger(models[kind],kind))
-    current=passengers.get(kind)
-    if(data.active||data.resumed){seated(final);return}
+    current=occupant(order[0].model)
+    if(data.active||data.resumed){
+      seated(final)
+      for(let i=1;i<order.length;i++)rearPassenger(i)
+      return
+    }
     current.pose(choreography(0))
     cab.add(current.root)
     game.classList.add('boarding')
@@ -238,6 +281,7 @@ export function boarding(cab,models,avatars,shadowMaterial,game){
         game.dispatchEvent(new Event('boarded'))
       }else if(i!==index){
         index=i
+        if(i)rearPassenger(i)
         avatar.src=avatars[order[i].model]
         caption.textContent=order[i].name+'已上车'+(i?' · 后排':' · 副驾')
         if(!notice.isConnected)game.append(notice)

@@ -63,7 +63,8 @@ export async function assess(group='real-v2') {
   if(existsSync(join(root,'judge.json')))throw Error('judge_record_exists')
   const cases=badcases(group)
   writeFileSync(join(root,'badcases.json'),JSON.stringify(cases,null,2))
-  const selected=corpus.filter(c=>c.response_quality)
+  const selected=corpus.filter(c=>c.response_quality||['veh_single_temperature_all_006','veh_chitchat_then_window_023',
+    'nav_chitchat_weather_then_search_029','mus_chitchat_then_play_016'].includes(c.id))
   const result={model:currentModel(),rubricHash:digest(instruction),group,criteria:rubric,rows:[]}
   for (const c of selected) {
     const path=join(root,c.id+'.json')

@@ -1,5 +1,6 @@
-import {SeatBatch,ZONES} from '../engine/zones.mjs'
 // Diagnostic bench only. Passenger cards never enter this interface or the driver's microphone.
+import { MultiZoneCoordinator, ZONES } from '../vendor/qaa/examples/smart-cockpit/gateway/multi-zone/coordinator.mjs'
+import { cockpitZoneToolPolicy } from '../vendor/qaa/examples/smart-cockpit/gateway/multi-zone/policy.mjs'
 import { completion } from './deepseek.mjs'
 import { protectedText } from './contracts.mjs'
 
@@ -13,7 +14,7 @@ const schema={type:'object',properties:{
 }}
 async function interpret(text){
   const {message}=await completion({json:true,messages:[
-    {role:'system',content:'车窗和座椅按四个座位分区。空调的两个后座共用后排温区。音区名称：'+JSON.stringify(ZONES)+
+    {role:'system',content:targets.map(cockpitZoneToolPolicy).join('\n')+
       '\n只执行音区识别。返回 JSON {"requests":[...]}，每条格式为'+JSON.stringify(schema)+
       '。按发言顺序解析，zone 必须为发言者；仅当说话人明确指定其他位置或全车时填 targetZone。'+
       '有冲突也保留原始要求。复述“我也要”只返回 zone、action=repeat。value 是温度或档位。'},
@@ -44,7 +45,7 @@ export class ZoneBench {
     this.ride=ride
     this.parse=parse
     this.queue=Promise.resolve()
-    this.coordinator=new SeatBatch({
+    this.coordinator=new MultiZoneCoordinator({
       mergeMs,timeoutMs,collect:onHold,publish:onBatch,
       submit:([item])=>{this.queue=this.queue.then(()=>this.execute(item.text)).catch(()=>({status:'failed',committed:[]}))}
     })

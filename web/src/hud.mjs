@@ -5,8 +5,14 @@ const textChecks=(checks,done)=>checks.map(t=>'<li class="'+(t.ok||done?'ok':'')
 const phaseText={ready:'在听',listen:'正在聆听',wait:'正在处理',speak:'正在回答',muted:'麦克风已关',retry:'正在重连',sleep:'语音未开启'}
 const menu=(act,label,symbol,cls='')=>button(act,label,symbol,'menu '+cls,'aria-label="'+(label||'设置')+'"')
 export function menuBar(){
-  html($('actions'),menu('controls','座舱','cabin')+menu('experiments','实验室','lab')+menu('settings','','gear','round'))
+  html($('actions'),menu('controls','座舱','cabin')+
+    button('mailbox','<b id="mailCount" hidden>1</b>','mail','menu round','aria-label="游戏邮箱" title="游戏邮箱"')+menu('experiments','实验室','lab')+menu('settings','','gear','round'))
   html($('close'),icon('close',24))
+}
+export function mailBadge(box){
+  const count=$('mailCount')
+  count.hidden=!box?.unread
+  count.parentElement.setAttribute('aria-label',box?.unread?'游戏邮箱，1 封未读':'游戏邮箱')
 }
 function portrait(data,fare){
   return '<span class="portrait">'+(data.view?'<img src="'+data.view.avatars[fare.model]+'" alt="">':'')+'</span>'
@@ -94,12 +100,12 @@ export function soundbar(d){
   const muted=d.phase==='muted',retry=d.phase==='retry'
   const busy=d.connecting&&!d.active
   const el=$('soundbar')
-  if(!d.active||busy){
+  if((!d.active&&!d.connected)||busy){
     const action=busy?'cancelStart':'start'
     html(el,'<div class="start-wrap">'+
       button(action,busy?e(d.connecting)+'<small>取消</small>':'开启语音出发',busy?'close':'mic','start primary')+'</div>')
   }else{
-    const text=retry&&d.connecting?d.connecting:phaseText[d.phase]
+    const text=d.listening&&d.phase==='ready'?'在听，等你说完':retry&&d.connecting?d.connecting:phaseText[d.phase]
     const action=muted||d.retryFailed?'start':'mute'
     const repair=d.inputIssue&&d.phase==='ready'
     const wave=muted||retry?'':'<span id="wave">'+('<i></i>'.repeat(5))+'</span>'
@@ -107,20 +113,13 @@ export function soundbar(d){
     // microphone element and focus until the actual action changes.
     html(el,'<div class="live">'+
       button(action,'',muted||retry?'mute':'mic','mic','aria-label="'+(action==='mute'?'关闭麦克风':'打开麦克风')+'"')+
-      '<div class="listen-label"><strong></strong></div>'+(repair?button('repairVoice','重连','refresh','interrupt'):button('interrupt','打断','stop','interrupt'))+'</div>')
+      '<div class="listen-label"><strong></strong></div>'+
+      button('chat','','chat','chat-entry','aria-label="聊天记录" title="聊天记录"')+
+      (repair?button('repairVoice','重连','refresh','interrupt'):button('interrupt','打断','stop','interrupt'))+'</div>')
     const live=el.firstElementChild
     live.className='live '+d.phase
     html(live.querySelector('strong'),e(text)+wave)
     live.lastElementChild.hidden=!repair&&d.phase!=='speak'&&d.phase!=='wait'
-  }
-}
-export function words(d){
-  const el=$('transcript')
-  const {driver,answer}=d
-  el.hidden=!d.active||!(driver||answer)
-  if(!el.hidden){
-    html(el,(driver?'<div class="said"><span>你</span><p>'+e(driver.slice(-120))+'</p></div>':'')+
-      (answer?'<div class="said response"><span>助手</span><p>'+e(answer.slice(-195))+'</p></div>':''))
   }
 }
 export function jobs(d){

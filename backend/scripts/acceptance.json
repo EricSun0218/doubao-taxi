@@ -1,5 +1,5 @@
 {
-  "scenarios": ["scenarios-v8", "scenarios-v8-consent", "scenarios-v8-final", "scenarios-release"],
+  "jd": ["jd-v8", "jd-v8-consent", "jd-v8-final", "jd-release"],
   "journeys": ["game-v8", "game-release"],
   "zones": ["zones-v8", "zones-release", "zones-echo"],
   "benchmark": ["short-release", "long-release"],

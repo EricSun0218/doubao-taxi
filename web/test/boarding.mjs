@@ -10,7 +10,7 @@ import {assets} from '../../backend/src/assets.mjs'
 import {trip,passengers,Shift} from '../../backend/src/fares.mjs'
 
 const web=fileURLToPath(new URL('../',import.meta.url))
-const output=join(web,'../.local')
+const output=join(web,'../内部验收')
 const batch=process.argv[2]||''
 if(batch&&!/^\d+$/.test(batch))throw Error('invalid_record')
 const suffix=batch?'-'+batch:''

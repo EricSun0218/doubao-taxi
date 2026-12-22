@@ -2,10 +2,20 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { CustomSkillStore } from '../vendor/qaa/examples/smart-cockpit/service/custom-skills/store.mjs'
 import { digest,cleanInput,protectedText } from './contracts.mjs'
 import { foodTags } from './world.mjs'
+import { MarkdownContextStore } from '../vendor/qaa/server/src/memory/providers/markdown/context-store.mjs'
+import { MarkdownMemoryProvider } from '../vendor/qaa/server/src/memory/providers/markdown/provider.mjs'
+import { SessionDigestPool } from '../vendor/qaa/server/src/conversation/session-digest.mjs'
+import { buildMemoryContext } from '../vendor/qaa/server/src/memory/context.mjs'
 
-import {Skills,DriverMemory,Summaries,memoryItemsFromDocuments} from '../engine/driver-data.mjs'
+// In-memory rides use the identical edit and revision semantics, with no files.
+class VolatileDocument extends MarkdownContextStore{
+  content=new Map()
+  readRaw(owner){return this.content.get(owner)||''}
+  persist(owner,text){this.content.set(owner,text.trim())}
+}
 
 export const privateRoot=fileURLToPath(new URL('../.local/driver/',import.meta.url))
 
@@ -16,16 +26,35 @@ export class Profiles {
     if(persistent) mkdirSync(root,{recursive:true})
     this.db=new DatabaseSync(persistent?join(root,'driver.sqlite'):':memory:')
     this.db.exec('CREATE TABLE IF NOT EXISTS preferences (driver TEXT PRIMARY KEY, food TEXT NOT NULL)')
-    this.summaries=new Summaries(this.db)
-    this.memory=new DriverMemory(this.db)
-    this.skills=new Skills(this.db)
+    const store=scope=>persistent?
+      new MarkdownContextStore({scope,filePath:join(root,'memory',scope+'.md'),onWarning:()=>{}}):
+      new VolatileDocument({scope})
+    this.summaries=new SessionDigestPool({filePath:persistent?join(root,'trip-summaries.json'):null,onWarning:()=>{}})
+    this.memory=new MarkdownMemoryProvider({userStore:store('user'),memoryStore:store('memory')})
+    this.skills=new CustomSkillStore({root:join(root,'skills')})
   }
   key(driver){return digest(['taxi-driver',driver])}
-  summaryInfo(driver){return this.summaries.info(this.key(driver))}
-  clearSummaries(driver,revision){return this.summaries.clear(this.key(driver),revision)}
-  documents(driver){return this.memory.list(this.key(driver))}
+  summaryInfo(driver){
+    const key=this.key(driver)
+    const count=this.summaries.count(key)
+    return {count,revision:digest(this.summaries.owners.get(key)||[])}
+  }
+  clearSummaries(driver,revision){
+    const info=this.summaryInfo(driver)
+    if(!info.count||info.revision!==revision)return false
+    const key=this.key(driver),before=this.summaries.owners.get(key)
+    this.summaries.owners.delete(key)
+    if(this.summaries.store&&!this.summaries.save()){
+      this.summaries.owners.set(key,before)
+      return false
+    }
+    return true
+  }
+  documents(driver){
+    return this.memory.list(this.key(driver))
+  }
   context(driver){
-    return memoryItemsFromDocuments(this.documents(driver)).map(item=>item.scopeLabel+'：'+item.text).join('\n')
+    return buildMemoryContext({memories:this.documents(driver)})
   }
   food(driver){
     return this.db.prepare('SELECT food FROM preferences WHERE driver=?').get(this.key(driver))?.food||''

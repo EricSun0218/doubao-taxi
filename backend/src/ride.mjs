@@ -2,10 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { selectProduct,cartLine,searchArgs,productList,basketSummary } from './basket.mjs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { EventEmitter } from 'node:events'
-import {Cabin,CabinState} from '../engine/cabin.mjs'
+import { CockpitService } from '../vendor/qaa/examples/smart-cockpit/service/cockpit-service.mjs'
+import { cockpitProgressFromActivity, isTerminalCockpitProgress } from '../vendor/qaa/examples/smart-cockpit/client/src/projections/cockpit-activity.js'
+import { skillTriggeredEvent } from '../vendor/qaa/examples/smart-cockpit/client/src/projections/environment-events.js'
+import { CockpitStateStore } from '../vendor/qaa/examples/smart-cockpit/service/state-store.mjs'
 import { mountHarness } from './harness.mjs'
 import { mountDeepSeek } from './deepseek.mjs'
-import { definitions, ok, fail, checkPolicy, cleanInput, cancelPlanRequested, protectedText, privateReply, digest, prompt, productionVersion } from './contracts.mjs'
+import { definitions, ok, fail, checkPolicy, cleanInput, cancelPlanRequested, protectedText, privateReply, digest, prompt, defaultPersona, productionVersion } from './contracts.mjs'
 import { ChildResearch, Plans, parseGoal } from './planning.mjs'
 import { createWorld,foodTags } from './world.mjs'
 import { numberLabel } from './numbers.mjs'
@@ -13,11 +16,13 @@ import { useTown, gameLocation, byName, project } from './town.mjs'
 import { Profiles } from './profile.mjs'
 import { Journal, safeArgs } from './trace.mjs'
 import { TripAssistant } from './assistant-tools.mjs'
+import { GameMailbox } from './mailbox.mjs'
+import { nextPosition,seatName,seatOffset } from './seats.mjs'
 import { musicQueryTools,canonicalTrack } from './music.mjs'
 
 // Scope only tool execution. Independent simulation ticks keep moving while
 // a route lookup waits, but an expired tool cannot commit through the store.
-class TurnStore extends CabinState {
+class TurnStore extends CockpitStateStore {
   scope=new AsyncLocalStorage()
   update(...args){
     const valid=this.scope.getStore()
@@ -42,6 +47,7 @@ function resultValue(raw){
 export class Ride extends EventEmitter {
   id=randomUUID()
   journal=new Journal()
+  mailbox=new GameMailbox()
   planner=new ChildResearch()
   queue=Promise.resolve()
   cache=new Map()
@@ -52,7 +58,7 @@ export class Ride extends EventEmitter {
   node=15
   routeVersion=0
   closed=false
-  constructor({town=true,driving=false,driver,profiles,now=Date.now,planRun,planTimeout,parallel,persona='action',version=productionVersion,revision,world=createWorld(),inheritZone=true}={}) {
+  constructor({town=true,driving=false,driver,profiles,now=Date.now,planRun,planTimeout,parallel,persona=defaultPersona,version=productionVersion,revision,world=createWorld(),inheritZone=true}={}) {
     super()
     this.now=now
     this.assistant=new TripAssistant(this)
@@ -69,8 +75,9 @@ export class Ride extends EventEmitter {
     this.ownsProfiles=!profiles
     this.owner=this.profiles.key(this.driver)
     this.world=town ? useTown(world,()=>this.position()) : world
-    this.service=new Cabin({store:new TurnStore({now}),now,customSkills:this.profiles.skills,services:this.world.services})
+    this.service=new CockpitService({store:new TurnStore({now}),now,customSkills:this.profiles.skills,services:this.world.services})
     if(town)this.service.store.update(this.owner,['location','flashbuy'],s=>{
+      s.vehicle.seatPosition={driver:0,passenger:0}
       s.location=gameLocation(this.node)
       s.flashbuy.address='青湾镇 · 车内自取'
     })
@@ -84,12 +91,14 @@ export class Ride extends EventEmitter {
     })
     this.offActivity=this.service.subscribeActivity(this.owner,e=>{
       if(e.status==='skill_triggered'){
-        const event={event_id:e.eventId,data:{cockpitId:this.owner,skillId:e.skillId,reminder:e.message,temperature:e.temperature,previousTemperature:e.previousTemperature}}
+        const event=skillTriggeredEvent(e,this.owner)
+        if(!event)return
         this.journal.record('skill.triggered',{eventId:event.event_id,field:e.trigger.field,from:e.previousTemperature,to:e.temperature})
         // Keep the cockpit projection internal. Only the public notice is serialized.
         this.emit('notice',{kind:'skill',content:e.message,skillId:e.skillId,eventId:event.event_id},event)
       } else if(e.status){
-        const progress={domain:e.category,stage:e.status,message:e.message}
+        const progress=cockpitProgressFromActivity(e)
+        if(!progress)return this.emit('activity',{kind:e.category,status:e.status})
         // The search result includes the actual POIs only once execute() returns.
         if(['place_results_ready','place_search_failed'].includes(progress.stage))return
         this.publishProgress(progress)
@@ -147,7 +156,7 @@ export class Ride extends EventEmitter {
   snapshot(){return this.service.snapshot(this.owner)}
   publishProgress(progress,places){
     const {domain:kind,stage:status}=progress
-    const terminal=status!=='place_searching'
+    const terminal=isTerminalCockpitProgress(progress)
     const activity={kind,status,terminal}
     if(status==='place_searching')activity.message='正在查找地点'
     if(places){
@@ -162,10 +171,19 @@ export class Ride extends EventEmitter {
     const nav=this.snapshot().navigation
     return {node:this.node,next:byName.get(nav.waypoints[0]||nav.destination)??this.node,strategy:nav.strategy,minutes:this.minutes}
   }
+  seatContext(){
+    const positions=this.snapshot().vehicle.seatPosition
+    if(!positions)return
+    const {driver,passenger}=positions
+    const last=this.lastSeat
+    return {主驾:seatOffset(driver),副驾:seatOffset(passenger),
+      刚调过:last&&last.turn>=this.turn-1?seatName[last.seat]:undefined}
+  }
   context(){
     const {vehicle:v,navigation:n,music:m}=this.snapshot()
     const p=this.plans.status()
     return JSON.stringify({主驾:v.acTemp,副驾:v.passengerTemp,后排:v.rearTemp,上次温区:this.lastZone,
+      座椅前后:this.seatContext(),
       音量:m.volume,音乐:m.playing?'播放':'暂停',行驶:this.driving,车辆移动状态:this.driving?'行驶中':'已停车',导航:n.status,目的地:n.destination,
       途经:n.waypoints,路线偏好:strategies[n.strategy],当前任务:p?{类别:p.kind,状态:p.status,编号:p.id}:undefined,
       地图:this.town?'青湾镇':'杭州',待确认订单:Boolean(this.permission),
@@ -182,12 +200,14 @@ export class Ride extends EventEmitter {
   }
   instructions(){
     return [prompt({version:this.baseVersion,patch:this.patch,persona:this.persona,context:this.context(),route:this.routePhase()}),
+      this.town?'单扇车窗主驾 windowFL、副驾 windowFR、左后 windowRL、右后 windowRR。紧接着说再挪一点时，沿用刚调的那张座椅。':'',
       this.driverContext()].filter(Boolean).join('\n')
   }
   startTurn(utterance,source='voice') {
     if(this.closed)throw Error('ride_closed')
     const id=++this.turn
     this.current={id,utterance:String(utterance),source,writes:new Map()}
+    this.mailbox.beginTurn(this.current)
     this.journal.record('turn',{turn:id,source,characters:utterance.length,private:protectedText(utterance)})
     return this.current
   }
@@ -236,6 +256,7 @@ export class Ride extends EventEmitter {
     }
     const receipts=await Promise.all(outputs.map(async x=>({callId:x.callId,value:x.value||await x.waiting})))
     if(fresh.length && turn.id===this.turn && !this.closed && !turn.cancelled) this.emit('committed',{turn:turn.id,source:turn.source,
+      windows:turn.windows,
       names:fresh.filter(c=>receipts.some(r=>r.callId===c.id&&r.value.ok)).map(c=>c.name)})
     return receipts
   }
@@ -266,7 +287,7 @@ export class Ride extends EventEmitter {
         else {
           value=checkPolicy(name,args,{utterance:turn.utterance})
           if(!value){
-            const write=name.endsWith('_control')||['flashbuy','navigation_add_waypoint','choose_stop','music_next','music_previous','schedule_reminder','notes','memory','enter_sleep'].includes(name)
+            const write=name.endsWith('_control')||['flashbuy','navigation_add_waypoint','choose_stop','music_next','music_previous','schedule_reminder','notes','memory','enter_sleep','game_mail','vehicle_seat_position'].includes(name)
             const key=write?digest([name,Object.entries(args).sort(([a],[b])=>a.localeCompare(b))]):null
             const known=key&&turn.writes.get(key)
             if(known){
@@ -275,6 +296,7 @@ export class Ride extends EventEmitter {
             }else{
               value=await this.service.store.scope.run(valid,()=>this.perform(name,args,turn))
               if(key&&value.ok)turn.writes.set(key,value)
+              if(name==='vehicle_window_control'&&value.ok)(turn.windows??=new Set()).add(args.window||'windowFL')
             }
           }
         }
@@ -305,6 +327,35 @@ export class Ride extends EventEmitter {
     const text=turn.utterance
     const normalized=cleanInput(text)
     const {navigation,location}=this.snapshot()
+    if(name==='conversation_preference'){
+      if(turn.source!=='voice'||(!args.persona&&!args.initiative)||!this.listenerCount('chat.preference')||
+         /这次|这句|这句话|这一句|这个问题|先别改|不要改|不用改|比如|假如|如果/.test(normalized))
+        return fail('no_change','本趟偏好保持不变。')
+      this.emit('chat.preference',args)
+      return ok(args.initiative==='pause'?'好，先不打扰你。':args.initiative==='resume'?'好，咱接着聊。':'好，接下来就按你喜欢的方式聊。')
+    }
+    if(name==='game_mail')return this.mailbox.voice(args.action,turn)
+    if(name==='vehicle_seat_position'){
+      const {seat,action,distance}=args
+      const position=this.snapshot().vehicle.seatPosition||{driver:0,passenger:0}
+      const before=position[seat],after=nextPosition(seat,before,action,distance)
+      if(action!=='query'){
+        const named=/座椅|座位|椅子|主驾|副驾|驾驶座/.test(normalized)
+        const follow=this.lastSeat?.turn===turn.id-1&&this.lastSeat.seat===seat&&/再|还|刚才|复位|还原/.test(normalized)
+        const driver=/主驾|驾驶座|我这边|我的座/.test(normalized),passenger=/副驾|旁边的座/.test(normalized)
+        const wrongSeat=driver!==passenger&&driver!==(seat==='driver')
+        const front=/往前|向前|靠前|前移|朝前/.test(normalized),back=/往后|向后|靠后|后移|朝后/.test(normalized)
+        const wrongDirection=front!==back&&action!==(front?'forward':'backward')
+        if(turn.source==='voice'&&(!named&&!follow||wrongSeat||wrongDirection||/后排座|后座|左后座|右后座/.test(normalized)))
+          return fail('seat_required','请指定要调节的主驾或副驾座椅。')
+        this.lastSeat={turn:turn.id,seat}
+        if(after!==before)this.service.store.update(this.owner,['vehicle'],state=>{
+          state.vehicle.seatPosition={...position,[seat]:after}
+        })
+      }
+      const limit=after===before&&['forward','backward'].includes(action)
+      return ok(seatName[seat]+'座椅'+(limit?'已到限位，':'')+seatOffset(after)+'。',{seat,position:after})
+    }
     const extra=await this.assistant.execute(name,args,turn)
     if(extra)return extra
     if(name==='trip_status'){
@@ -434,7 +485,7 @@ export class Ride extends EventEmitter {
     }
     if(name==='navigation_route_query'&&args.destination&&navigation.status==='navigating'){
       // Route previews live on a scratch store while an active route is driving the taxi.
-      const preview=new Cabin({services:this.world.services,customSkills:{list:async()=>[]},now:this.now})
+      const preview=new CockpitService({services:this.world.services,customSkills:{list:async()=>[]},now:this.now})
       preview.store.update(this.owner,['location'],s=>{s.location=location;s.navigation.strategy=navigation.strategy})
       const result=await preview.execute(name,args,{cockpitId:this.owner})
       if(!result.changed.includes('navigation'))return fail('not_found',result.content)
@@ -512,16 +563,18 @@ export class Ride extends EventEmitter {
     let searchResult
     const res=await this.service.execute(name,args,{cockpitId:this.owner,
       onActivity:name==='navigation_search_place'?event=>{
-        if(event.status!=='place_searching')searchResult={domain:event.category,stage:event.status,message:event.message}
+        const progress=cockpitProgressFromActivity(event)
+        if(progress&&isTerminalCockpitProgress(progress))searchResult=progress
       }:null})
     const changed=res.changed.length>0
     const readOnly=['vehicle_state_query','vehicle_location_query','music_state_query','navigation_search_place',
       'custom_skill_list','custom_skill_load'].includes(name)||(name==='navigation_route_query'&&!args.destination)
     if(!changed && !readOnly && name!=='custom_skill_create')return fail('not_applied',res.content)
-    if(name==='custom_skill_create'&&!res.data.skill)return fail('invalid_skill',res.content)
     if(name==='custom_skill_load'){
       if(!res.data.skill)return fail('unknown_skill',res.content)
-      return ok(res.content,{version:res.stateVersion})
+      const lines=res.content.split('\n')
+      lines[1]=lines[1].replace('spawn_thinking','plan_trip')
+      return ok(lines.join('\n'),{version:res.stateVersion})
     }
     if(name==='navigation_search_place'){
       // Optional POI fields must be absent, not undefined, in a DSH tool receipt.
@@ -539,6 +592,7 @@ export class Ride extends EventEmitter {
       this.journal.record('safety.simulation',{turn:turn.id,name,target:args.target,driving:true})
       return ok('仅在游戏中模拟，'+res.content+'。真车请安全停车后操作。',{version:res.stateVersion,simulation:true})
     }
+    if(changed&&name==='vehicle_sound_control')this.emit('vehicle.sound',args.action)
     if(name==='vehicle_temperature_control' && changed){
       this.lastZone=args.zone||'driver'
       return ok(res.content,{version:res.stateVersion,appliedZone:this.lastZone})
@@ -569,6 +623,7 @@ export class Ride extends EventEmitter {
     if(this.closed)return
     this.closed=true
     this.assistant.close()
+    this.mailbox.close()
     this.expirePermission('closed')
     this.presented=null
     this.unsubscribe()

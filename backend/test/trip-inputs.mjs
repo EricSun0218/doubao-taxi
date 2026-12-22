@@ -10,9 +10,9 @@ export const tasks={
   comfort:[temp(24,'rear'),['music_volume_control',{action:'decrease',delta:2}]],
   cooler:[['vehicle_temperature_control',{action:'decrease',delta:1}]],
   compare:[['plan_trip']],choose:[['choose_stop',{index:2}]],
-  windows:[['vehicle_window_control',{action:'vent',window:'rear'}],['vehicle_light_control',{action:'open'}],vol(6),temp(22,'driver')],
+  windows:[['vehicle_window_control',{action:'vent',window:'windowFR'}],['vehicle_light_control',{action:'open'}],vol(6),temp(22,'driver')],
   weather:[['weather'],['navigation_set_route_strategy',{strategy:5}]],
-  quiet:[['vehicle_window_control',{action:'close',window:'rear'}],['music_pause']],
+  quiet:[['vehicle_window_control',{action:'close',window:'windowFR'}],['music_pause']],
   seat:[['vehicle_comfort_control',{action:'open',seat:'passenger',target:'seat_cooler'}],temp(23,'rear')],
   news:[['plan_trip']],radio:[['music_source_control',{source:'radio'}],vol(4)],
   square:[['navigation_add_waypoint',{waypoint:'风车广场',insertPosition:'before_destination'}]]

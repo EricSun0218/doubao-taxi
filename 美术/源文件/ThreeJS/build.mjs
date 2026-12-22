@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module'
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 const require=createRequire(resolve('package.json'))
 const src=dirname(fileURLToPath(import.meta.url))
 const root=resolve(src,'../..')
@@ -20,5 +20,4 @@ const data=JSON.stringify({files,layout,nav}).replaceAll('<','\\u003c')
 const html=readFileSync(join(src,'shell.html'),'utf8').replace(/^\ufeff/,'')
   .replace('/*DATA*/',()=> 'window.content='+data)
   .replace('/*BUNDLE*/',()=>script+'\n/*\n'+license+'\n*/')
-mkdirSync(join(root,'预览'),{recursive:true})
 writeFileSync(join(root,'预览/看模型.html'),html)

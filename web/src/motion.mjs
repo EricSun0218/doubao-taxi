@@ -1,5 +1,8 @@
 export const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a))
 export const clamp=(x,a,b)=>Math.max(a,Math.min(x,b))
+// Road yaw increases to the right. The wheel's GLB axis points toward the
+// driver, so a positive local rotation turns the top of the rim to the left.
+export const steeringDegrees=yawRate=>clamp(-yawRate*88,-158,158)
 const mix=(a,b,f)=>a+(b-a)*f
 export class PoseStream {
   frames=[]

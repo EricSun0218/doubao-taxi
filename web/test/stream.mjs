@@ -8,7 +8,7 @@ import {stamp} from '../../backend/scripts/build-id.mjs'
 // One explicit, timed Codex session. The browser fixture replaces the microphone
 // and observes actual voice samples on the audio rendering clock. No PCM is stored.
 const name=process.argv[2]
-if(!/^stream-\d{2}$/.test(name)||existsSync(new URL('../../.local/浏览器/'+name+'.json',import.meta.url)))throw Error('new_test_id_required')
+if(!/^stream-\d{2}$/.test(name)||existsSync(new URL('../../内部验收/浏览器/'+name+'.json',import.meta.url)))throw Error('new_test_id_required')
 const budget=admission()
 const prompt='请把后排的空调调到二十四度。'
 const audio=await phrase(prompt)

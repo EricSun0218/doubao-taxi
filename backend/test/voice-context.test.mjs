@@ -46,7 +46,7 @@ test('Provider switch restores a finished answer only, without replay, speech or
   const other=await session(t)
   assert.equal(other.voice.link.config.restoredContext,'')
   await voice.close()
-  assert.equal(voice.conversation.history.size,0)
+  assert.equal(voice.conversation.history.sessions.size,0)
 })
 
 test('Private, uncommitted, pending and canceled speech cannot seed a reconnect',async t=>{

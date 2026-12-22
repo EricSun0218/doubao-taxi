@@ -2,20 +2,23 @@ import {$,html,button} from './icons.mjs'
 import {scene} from './scene.mjs'
 import {passengerTicket} from './boarding.mjs'
 import {Sound} from './sound.mjs'
-import {menuBar,route as showRoute,ticket as showTicket,resetTicket,jobs,words,soundbar} from './hud.mjs'
+import {menuBar,mailBadge,route as showRoute,ticket as showTicket,resetTicket,jobs,soundbar} from './hud.mjs'
 import {drawer} from './panel.mjs'
+import {Conversation} from './conversation.mjs'
+
+const chat=new Conversation()
 
 const state={
   active:false,phase:'sleep',connecting:'',muted:false,started:false,
   fare:null,passengers:[],lane:[],pose:null,trace:[],jobs:new Map(),profile:{},
-  version:null,driver:'',answer:'',report:null,events:[],turnText:new Map(),
+  version:null,chat,report:null,events:[],turnText:chat.turns,
   calm:matchMedia('(prefers-reduced-motion: reduce)').matches,highQuality:false
 }
 const d=state
 const ticket=data=>showTicket(passengerTicket(data))
 const route=data=>showRoute(data.active&&$('game').classList.contains('boarding')?{...data,active:false}:data)
 let socket,token=sessionStorage.getItem('trip'),reloads=0,retry,trying=0,opened=false,quitting=false
-let toastTimer,speechTimer,countdown,initializing=true,lastLevel=0,fetchTrace,fade
+let toastTimer,countdown,initializing=true,lastLevel=0,fetchTrace,fade
 const live=()=>socket?.connected===true
 function send(x){
   if(live())socket.postMessage({type:'send',payload:x})
@@ -44,7 +47,6 @@ const sound=new Sound({
   onSpeak:(on,waiting=false)=>{
     if(on)phase('speak')
     else if(d.phase==='speak'||d.phase==='wait')phase(waiting?'wait':'ready')
-    if(!on&&!waiting)hideWords()
   },
   onLevel:level=>{
     lastLevel=Math.max(level,lastLevel*.6)
@@ -68,26 +70,15 @@ function bootstrap(){
   ticket(d)
   route(d)
   jobs(d)
-  words(d)
   soundbar(d)
 }
 function phase(type){
   d.phase=(d.muted&&!['retry','sleep','speak'].includes(type))?'muted':type
   soundbar(d)
 }
-function clearWords(){
-  clearTimeout(speechTimer)
-  d.driver=d.answer=''
-  words(d)
-}
-function hideWords(){
-  clearTimeout(speechTimer)
-  speechTimer=setTimeout(()=>{if(d.phase==='ready'||d.phase==='muted')clearWords()},6500)
-}
 function stop(){
   send({type:'interrupt'})
   sound.clear()
-  clearWords()
   phase('ready')
 }
 function mute(){
@@ -114,7 +105,7 @@ async function start(){
     d.connecting='正在连接'
     d.muted=false
     soundbar(d)
-    send({type:'start'})
+    send({type:'start',boarding:$('game').classList.contains('boarding')})
   }catch(e){
     if(ticket!==trying)return
     mute()
@@ -133,19 +124,17 @@ function error(code){
 }
 function voice(f){
   switch(f.type){
-    case 'profile': d.provider=f.provider;d.voice=f.voice;d.persona=f.persona;panel.refresh('settings');break
+    case 'profile': d.provider=f.provider;d.voice=f.voice;d.persona=f.persona;d.chatMode=f.chatMode;panel.refresh('settings');break
     case 'ready':
       d.inputIssue=false
       clearInterval(countdown)
-      d.connected=true;d.muted=f.muted;d.provider=f.provider;d.voice=f.voice;d.persona=f.persona
-      if(d.active){
-        d.connecting=''
-        sound.arm(!d.muted)
-        phase('ready')
-      }
+      d.connected=true;d.listening=false;d.muted=f.muted;d.provider=f.provider;d.voice=f.voice;d.persona=f.persona;d.chatMode=f.chatMode
+      d.connecting=''
+      sound.arm(!d.muted)
+      phase('ready')
       break
     case 'disconnected':
-      d.connected=false;sound.arm(false);sound.clear();clearWords()
+      d.connected=false;d.listening=false;sound.arm(false);sound.clear()
       if(f.manual){
         d.connecting='';d.muted=true;sound.mute()
         phase(d.active?'muted':'sleep')
@@ -166,7 +155,7 @@ function voice(f){
       break
     }
     case 'fault':if(f.code!=='speech_network')error(f.code);break
-    case 'sleep':mute();clearWords();break
+    case 'sleep':mute();break
     case 'executor.waiting':
       if(!d.muted){
         d.inputIssue=true
@@ -175,50 +164,31 @@ function voice(f){
       }
       break
     case 'repair_input':void sound.repairInput();break
-    case 'muted':d.muted=f.muted;if(d.active&&!sound.sinks.size)phase('ready');break
+    case 'muted':d.muted=f.muted;if(f.muted)d.listening=false;if(d.active&&!sound.sinks.size)phase('ready');break
     case 'input.discarded':
-      clearWords()
       if(d.phase==='listen')phase('ready')
       break
     case 'listening':
       if(d.muted||!sound.stream)break
       d.inputIssue=false
-      clearWords();phase('listen')
-      break
-    case 'partial':
-      if(!d.muted&&d.phase==='listen'){d.driver=f.text||'';words(d)}
+      phase('listen')
       break
     case 'transcript':
-      d.driver=f.text
-      d.turnText.set(f.turn,{input:f.text})
-      phase('wait');words(d)
+      d.listening=f.listening
+      d.chat.hear(f)
+      panel.refresh('chat')
+      phase(f.listening?'ready':'wait')
       break
-    case 'instrument':
-      d.inputIssue=false
-      if(!d.muted&&d.phase==='wait'&&d.turnText.has(f.turn)){d.answer=f.text;words(d)}
-      break
-    case 'caption':
-      if(!d.muted&&d.turnText.has(f.turn)){d.answer=f.text;words(d)}
-      break
-    case 'reply':
-      d.answer=f.text
-      if(d.turnText.has(f.turn))d.turnText.get(f.turn).response=f.text
-      words(d)
-      break
-    case 'announcement':d.answer=f.text;words(d);break
+    case 'instrument':d.inputIssue=false;break
     case 'done':
       if(f.playingOut)break
       d.inputIssue=false
-      if(f.text){
-        d.answer=f.text
-        if(!f.announcement&&d.turnText.has(f.turn))d.turnText.get(f.turn).response=f.text
-        words(d)
-      }
-      if(!sound.sinks.size){phase('ready');hideWords()}
+      d.chat.reply(f)
+      panel.refresh('chat')
+      if(!sound.sinks.size)phase('ready')
       break
     case 'clear':
       sound.clear()
-      clearWords()
       if(d.phase==='wait'||d.phase==='speak')phase('ready')
       break
   }
@@ -229,10 +199,12 @@ function renderFrame(ev){
       token=ev.resume
       sessionStorage.setItem('trip',token)
       d.id=ev.id;d.version=ev.version;d.model=ev.model;d.resumed=ev.resumed
+      if(!ev.resumed){d.mailDraft=null;d.chat.clear()}
+      d.mailbox=ev.mailbox;mailBadge(d.mailbox)
       d.fare=ev.fare;d.active=ev.active;d.passengers=ev.passengers;d.awaitingConsent=ev.awaitingConsent
       d.trace=ev.trace;d.metrics=ev.metrics;d.state=ev.state;d.jobs=new Map(ev.jobs.map(j=>[j.id,j]))
       void sound.update(d.state.music)
-      d.provider=ev.provider;d.voice=ev.voice;d.persona=ev.persona;d.connected=ev.connected;d.muted=ev.muted
+      d.provider=ev.provider;d.voice=ev.voice;d.persona=ev.persona;d.chatMode=ev.chatMode;d.connected=ev.connected;d.muted=ev.muted
       d.connecting=''
       d.pinned=ev.jobs.findLast(j=>j.items?.length&&j.status==='completed')
       d.placeSearch=ev.placeSearch
@@ -274,6 +246,13 @@ function renderFrame(ev){
       jobs(d);panel.refresh('detailsJob')
       break
     }
+    case 'mailbox':
+      d.mailbox=ev.mailbox
+      if(ev.change==='sent')d.mailDraft=null
+      mailBadge(d.mailbox)
+      panel.mail(ev.change)
+      break
+    case 'mail.result':toast(ev.content);break
     case 'fare':{
       const old=d.fare
       d.fare=ev.fare
@@ -293,16 +272,16 @@ function renderFrame(ev){
       d.pose=ev.pose
       d.view?.pose(d.pose)
       route(d);panel.move();break
+    case 'vehicle.sound':
+      sound.tone(ev.action==='honk'?'horn':'locate')
+      d.soundUntil=performance.now()+900
+      break
     case 'state':{
-      const before=d.state
       d.state=ev.state
-      const v=d.state.vehicle
-      if(before.vehicle.hornCount!==v.hornCount)sound.tone('horn')
-      if(before.vehicle.boomboxSound!==v.boomboxSound&&v.boomboxSound)sound.tone('locate')
       void sound.update(d.state.music)
       jobs(d);route(d);panel.refresh('controls','map','detailsJob');break
     }
-    case 'tap.result':toast(ev.ok?'已更新座舱设置':ev.content);break
+    case 'tap.result':toast(ev.ok?'已更新座舱设置':ev.content,ev.ok?1400:3200);break
     case 'metrics':d.metrics=ev.values;break
     case 'trace':{
       if(ev.event.type.startsWith('permission.')){
@@ -333,7 +312,7 @@ function renderFrame(ev){
       break
     case 'inspection':panel.inspect(ev);break
     case 'expired':
-      token=null;sessionStorage.removeItem('trip');d.turnText.clear()
+      token=null;sessionStorage.removeItem('trip');d.chat.clear();panel.hide()
       d.view?.reset()
       resetTicket()
       toast('上次会话已结束，行程已重新开始。')
@@ -390,7 +369,7 @@ function click(e){
   }
 }
 menuBar()
-$('game').addEventListener('boarded',()=>{ticket(d);route(d)})
+$('game').addEventListener('boarded',()=>{send({type:'boarded'});ticket(d);route(d)})
 $('game').addEventListener('departed',()=>ticket(d))
 for(const event of ['pointerdown','click','keydown'])
   document.addEventListener(event,()=>sound.resumeMusic(),{capture:true,passive:true})
@@ -412,6 +391,7 @@ window.addEventListener('pagehide',()=>{
   socket?.terminate()
 })
 window.addEventListener('pageshow',ev=>{if(ev.persisted)location.reload()})
+new ResizeObserver(()=>document.documentElement.style.setProperty('--voice-height',$('voice').offsetHeight+'px')).observe($('voice'))
 new ResizeObserver(()=>{document.documentElement.style.setProperty('--ticket-bottom',$('passenger').getBoundingClientRect().bottom+'px')}).observe($('passenger'))
 connect()
 scene({canvas:$('world'),data:d,ready:n=>{$('loadBar').value=n},choose:k=>panel.show(k),fail:blocked}).then(view=>{

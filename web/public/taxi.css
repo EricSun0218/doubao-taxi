@@ -26,7 +26,7 @@ small{font-size:.83rem}
 #loading progress::-webkit-progress-bar{background:#e7e2d8}
 #loading progress::-webkit-progress-value{background:#f4b133;transition:width .2s}
 #loading button{background:var(--ink);color:white}
-.ticket,#route,.menu,#reset,.notice,.start,.live,#transcript{border:2.5px solid var(--ink);box-shadow:0 4px 0 #22283ce0,0 10px 24px #18264433;background:var(--cream)}
+.ticket,#route,.menu,#reset,.notice,.start,.live{border:2.5px solid var(--ink);box-shadow:0 4px 0 #22283ce0,0 10px 24px #18264433;background:var(--cream)}
 .ticket{position:absolute;top:var(--gap);left:var(--gap);width:clamp(318px,25.6vw,422px);border-radius:24px;padding:1.12rem 1.24rem 1.24rem;transform-origin:top left}
 .ticket:after{content:"";position:absolute;height:10px;width:63px;top:0;left:calc(50% - 31px);background:repeating-conic-gradient(var(--ink) 0 25%,var(--gold) 0 50%) 0 0/12px 12px;border-radius:0 0 3px 3px}
 #game.boarding .ticket{display:none}
@@ -60,6 +60,13 @@ small{font-size:.83rem}
 #actions{position:absolute;top:var(--gap);right:var(--gap);display:flex;gap:.65rem;align-items:center}
 .menu,#reset{height:3.14rem;border-radius:1.05rem;padding:0 1rem;font-weight:700;background:var(--cream);font-size:.95rem;gap:.44rem;box-shadow:0 3px 0 var(--ink),0 7px 18px #121c3821}
 .menu.round{width:3.14rem;padding:0}
+.menu[data-action=mailbox]{position:relative}
+#mailCount{position:absolute;right:-.42rem;top:-.45rem;background:#c73932;color:#fff;font-size:.85rem;line-height:1.36rem;min-width:1.6rem;border:2px solid var(--cream);border-radius:1rem}
+#tabs:has([data-action=mailbox]){grid-template-columns:1fr 1fr}
+.mail-edit{display:grid;gap:.65rem;color:var(--muted);font-size:.95rem}
+.mail-edit textarea{font:inherit;color:var(--ink);resize:vertical;padding:.7em;line-height:1.6;width:100%;border-radius:12px;border:1px solid #9eafc2}
+.mail-edit textarea:focus-visible{outline:3px solid #459cff;outline-offset:2px}
+.mail-body{line-height:1.7;overflow-wrap:anywhere;white-space:pre-wrap}
 #reset{position:absolute;bottom:var(--gap);left:var(--gap);background:#fffcf5e8}
 #voice,#notices{position:absolute;right:var(--gap);display:grid;justify-items:end;gap:1rem;pointer-events:none;width:min(30vw,470px)}
 #voice{bottom:var(--gap)}
@@ -91,13 +98,14 @@ small{font-size:.83rem}
 .speak #wave i,.wait #wave i{animation:sound .8s ease-in-out infinite}
 .speak #wave i:nth-child(2n),.wait #wave i:nth-child(2n){animation-delay:-.23s}
 @keyframes sound{50%{transform:scaleY(1.35)}}
-#transcript{padding:.9rem 1.1rem;background:#162337ed;color:white;border:1px solid #ffffff38;border-radius:18px;box-shadow:0 6px 24px #16193022;max-height:28vh;overflow:auto;scrollbar-width:thin;max-width:100%;user-select:text}
-.said{display:flex;align-items:baseline;line-height:1.53;gap:.66rem;font-size:1.06rem}
-.said+.said{border-top:1px solid #ffffff22;padding-top:.5rem;margin-top:.5rem}
-.said span{flex:none;color:#bad3ef;font-weight:600;font-size:.85rem}
-.said p{overflow-wrap:anywhere}
-.response{font-weight:600}
-.response span{color:#6bf7d6}
+.chat-entry{color:#b6dcff;padding:.6rem;border-radius:50%;background:#344560;min-width:2.8rem;min-height:2.8rem;margin-left:auto}
+.chat-entry:hover{background:#455978}
+.chat-log{display:grid;gap:1.1rem;list-style:none;padding:0;margin:0;user-select:text}
+.chat-log li{justify-self:start;display:grid;justify-items:start;gap:.3rem;max-width:90%}
+.chat-log b{color:#5b6c83;font-size:.83em;margin:0 .3rem}
+.chat-log p{color:#202b40;line-height:1.65;background:white;border:1px solid #d9e1ea;padding:.68rem 1rem;border-radius:4px 17px 17px 17px;overflow-wrap:anywhere;white-space:pre-wrap}
+.chat-log .mine{justify-self:end;justify-items:end}
+.chat-log .mine p{background:#cdf9ec;border-color:#91e0c9;border-radius:17px 4px 17px 17px}
 #toast{position:fixed;z-index:15;width:max-content;left:50%;bottom:3.5%;transform:translateX(-50%);max-width:65vw;padding:.85rem 1.35rem;color:white;background:#172137f2;border:1px solid #ffffff32;box-shadow:0 6px 20px #14213429;border-radius:16px;text-align:center;line-height:1.5;font-weight:bold;pointer-events:none}
 
 #shade{position:fixed;inset:0;background:#13213d56;z-index:11}
@@ -141,6 +149,14 @@ small{font-size:.83rem}
 .row>span{color:#50617b}
 .row>b{text-align:right}
 .row small{color:#748095}
+.seat-modes,.seat-slide,.seat-modes label{display:flex;align-items:center;gap:.55em}
+.seat-modes{justify-content:space-between}
+.seat-row+.seat-row{border-top:1px solid #e2e7ef;margin-top:.78rem;padding-top:.78rem}
+#panel .seat-modes select{min-width:0;padding:.48em .44em}
+.seat-modes label,.seat-slide span{color:#52607a;font-size:.92em}
+.seat-slide{margin-top:.68em;gap:.45em}
+.seat-slide span{margin-right:auto;font-variant-numeric:tabular-nums}
+.seat-slide button{padding:.52em .8em;font-size:.92em}
 .stepper .bare{background:#edf2f7;color:#213967;width:2.65rem}
 .stepper b{font-size:1.17em;min-width:3.2em;text-align:center}
 .buttons{margin-top:.8rem;flex-wrap:wrap}
@@ -246,13 +262,16 @@ small{font-size:.83rem}
   .ticket .who small{font-size:.73em}
   .ticket>p{margin:.55em 0 .4em;line-height:1.42}
   .ticket li{font-size:.82rem}
-  #route{left:var(--gap);transform:none;padding:.3rem .58rem .3rem .38rem;border-radius:14px}
+  #route{left:var(--gap);transform:none;max-width:calc(100vw - 15.7rem);padding:.3rem .58rem .3rem .38rem;border-radius:14px}
   #route:hover,#route:active{transform:none}
   #route .turn{border-radius:10px}
-  .route-main small{font-size:.72rem}
+  #route .route-main{min-width:0}
+  .route-main small{font-size:.72rem;text-overflow:ellipsis;overflow:hidden}
   .route-main b{max-width:32vw}
   #actions{gap:.44rem}
   #voice,#notices{width:calc(100% - 2 * var(--gap));justify-items:center}
+  .live{gap:.55rem;max-width:calc(100vw - 1.5rem)}
+  .listen-label{font-size:.91rem}
   #voice{bottom:calc(var(--gap) + env(safe-area-inset-bottom) + 4px)}
   #notices{top:calc(var(--ticket-bottom) + 12px)}
   #notices{gap:0}
@@ -261,10 +280,25 @@ small{font-size:.83rem}
   .notice li span{font-size:.81rem}
   .start-wrap{gap:.56rem}
   .start.primary{font-size:17px;border-radius:18px;min-height:3em}
-  #transcript{max-height:18vh;padding:.7rem .85rem}
-  .said{font-size:.95rem}
-  #reset{bottom:110px;font-size:.8rem;height:2.5rem}
+  #reset{bottom:calc(var(--voice-height, 145px) + var(--gap) + 14px + env(safe-area-inset-bottom));font-size:.8rem;height:2.5rem}
   #toast{bottom:135px;width:85vw;font-size:.9em}
+}
+@media(max-width:419px){
+  #route>svg{display:none}
+  #actions{gap:.32rem}
+  #route{padding:.3rem .48rem .3rem .38rem;max-width:calc(100vw - 15.2rem)}
+}
+@media(max-width:355px){
+  .menu,.menu.round{width:2.65rem;height:2.95rem}
+  #route{max-width:calc(100vw - 13.6rem)}
+  #route .route-main small{max-width:100%}
+}
+@media(max-width:720px) and (min-width:671px){
+  .ticket{width:37.5vw}
+  #route{max-width:28vw;left:54%}
+  #route .route-main{min-width:0}
+  #route small{overflow:hidden;text-overflow:ellipsis}
+  #route>svg{display:none}
 }
 @media(max-height:610px) and (orientation:landscape){
   :root{--gap:9px}
@@ -274,16 +308,18 @@ small{font-size:.83rem}
   .ticket>p{margin:.48rem 0;font-size:14px;line-height:1.3}
   .ticket li{font-size:.76rem}
   .ticket .who strong,.steps>span{font-size:1rem}
-  #route{left:50%;transform:translateX(-50%);min-width:0;padding:.48rem .65rem;gap:.45rem}
+  #route{left:50%;transform:translateX(-50%);min-width:0;max-width:26vw;padding:.48rem .65rem;gap:.45rem}
   #route .route-main b{font-size:.94rem}
-  #route .turn{display:none}
+  #route .turn,#route>svg{display:none}
+  #route .route-main{min-width:0}
+  #route .route-main small{overflow:hidden;text-overflow:ellipsis}
   #actions{gap:.45em}
   .menu,.menu.round{font-size:0;width:2.7rem;height:2.7rem;gap:0}
   #voice,#notices{width:32vw;justify-items:end;gap:.62rem}
   #notices{top:58px}
+  #reset{bottom:var(--gap)}
   .notice{font-size:.77rem;overflow:auto;max-height:38vh}
   .notice li span{font-size:.75rem}
-  #transcript{font-size:.85rem;max-height:25vh}
   .start.primary{font-size:14px;border-radius:16px;min-height:3em}
   .live{min-width:12rem;font-size:12px;padding:.4em .76em .4em .38em;gap:.6em}
   .live .mic{width:2.8rem;height:2.8rem}

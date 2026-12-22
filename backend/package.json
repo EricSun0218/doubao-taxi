@@ -9,7 +9,6 @@
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test --test-concurrency=3 test/*.test.mjs",
-    "test:engine": "node --test --test-concurrency=3 engine/test/*.test.mjs",
     "verify": "node scripts/verify.mjs",
     "verify:runtime": "node scripts/verify-local.mjs --runtime-only",
     "verify:local": "node scripts/verify-local.mjs"

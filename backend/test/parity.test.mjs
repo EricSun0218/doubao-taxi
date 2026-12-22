@@ -4,17 +4,25 @@ import {open,invoke,simulatedResearch,tempRoot} from './support.mjs'
 import {Profiles} from '../src/profile.mjs'
 import {parseGoal} from '../src/planning.mjs'
 import {definitions} from '../src/contracts.mjs'
-import {cabinTools} from '../engine/tools.mjs'
+import {COCKPIT_TOOL_DEFINITIONS} from '../vendor/qaa/examples/smart-cockpit/service/tools/registry.mjs'
+import {createCockpitFrontendMcpConfiguration} from '../vendor/qaa/examples/smart-cockpit/gateway/profile-bundle.mjs'
 
-test('Every cabin action retains its argument contract through the voice tool registry',()=>{
+test('All foreground cockpit tools retain the upstream schemas and instructions',()=>{
+  const gateway=createCockpitFrontendMcpConfiguration({frontendMcpUrl:'in-process://cockpit'})
+  assert.equal(Object.keys(gateway.servers.cockpit.tools).length,37)
   const tools=new Map(definitions.map(d=>[d.name,d]))
   assert.equal(tools.size,definitions.length)
-  assert.equal(cabinTools.length,38)
-  for(const t of cabinTools){
-    const actual=tools.get(t.name)
-    assert.deepEqual(actual.inputSchema,t.inputSchema,t.name)
-    assert.ok(actual.description.startsWith(t.description))
-    for(const key of actual.inputSchema.required)assert.ok(Object.hasOwn(actual.inputSchema.properties,key))
+  for(const native of COCKPIT_TOOL_DEFINITIONS){
+    const actual=tools.get(native.name)
+    const expected=structuredClone(native.inputSchema)
+    if(native.name==='weather')expected.properties.city.description='城市名称或 adcode。用户未指定城市时默认当前车辆所在城市。'
+    if(native.name==='custom_skill_create')expected.properties.instructions.description=expected.properties.instructions.description.replace('spawn_thinking','plan_trip')
+    assert.deepEqual(actual.inputSchema,expected,native.name)
+    const source=gateway.servers.cockpit.tools[native.name]?.description||native.description
+    const gameSource=source.replaceAll('spawn_thinking','plan_trip').replaceAll('cancel_agent_task','cancel_plan')
+      .replace('默认杭州/当前车辆所在城市','默认当前车辆所在城市')
+      .replace('当前歌单：晴天、七里香、稻香、夜曲、简单爱、青花瓷','当前歌单以车况中的本地曲库为准。')
+    assert.ok(actual.description.startsWith(gameSource),native.name)
   }
 })
 

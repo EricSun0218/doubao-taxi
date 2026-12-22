@@ -1,10 +1,14 @@
-import {Notebook} from '../engine/notes.mjs'
-import {TripScheduler,nextOccurrenceAt} from './trip-scheduler.mjs'
+import {TripScheduler} from './trip-scheduler.mjs'
 import {TripReference} from './trip-reference.mjs'
+import {SESSION_DIGEST_LIMITS} from '../vendor/qaa/server/src/conversation/session-digest.mjs'
+import {nextOccurrenceAt} from '../vendor/qaa/server/src/task/recurrence.mjs'
 import {cancelPlanRequested,cleanInput,fail,ok,protectedText} from './contracts.mjs'
 import {categoryOf} from './world.mjs'
 import {parseGoal} from './planning.mjs'
 import {numberOf,numberLabel,numeralPart,durationSeconds} from './numbers.mjs'
+import {FrontendNotesStore} from '../vendor/qaa/server/src/conversation/frontend-notes.mjs'
+import {personalToolHandlers} from '../vendor/qaa/server/src/frontend/tools/features/personal-tools.mjs'
+import {memoryToolHandlers} from '../vendor/qaa/server/src/memory/tools.mjs'
 
 // Only the simulated trip clock advances these reminders. No account, OS
 // timer, external URLs or passenger transcripts are available to this store.
@@ -57,7 +61,7 @@ function requestedTime(args,request,now){
   return now+1000*afterSeconds
 }
 export class TripAssistant{
-  notesStore=new Notebook()
+  notesStore=new FrontendNotesStore()
   next=0
   now=origin
   constructor(ride){
@@ -124,7 +128,7 @@ export class TripAssistant{
     let gist=''
     for(const result of new Set(rows.map(a=>a.result))){
       const next=gist?gist+'、'+result:result
-      if(next.length>180)break
+      if(next.length>SESSION_DIGEST_LIMITS.MAX_GIST_CHARS)break
       gist=next
     }
     profiles.summaries.record({ownerId,sessionId,topics,turns,work,gist})
@@ -141,8 +145,9 @@ export class TripAssistant{
       if(actions.length)parts.push('本趟最近的操作，'+actions.slice(-limit).map(a=>a.result).join('、'))
     }
     if(!current||previous){
-      const matches=this.ride.profiles.summaries.search({ownerId:this.ride.owner,query:keyword,limit})
-      for(const summary of matches){
+      const recalled=await this.references.run('recall',{query:keyword,limit},turn)
+      if(recalled.error&&!parts.length)return fail(recalled.error_code,recalled.user_message)
+      for(const summary of recalled.sessions||[]){
         const {when}=summary
         const work=[...new Set((summary.work||[]).map(w=>w.objective))]
         parts.push(when+'的过往行程，'+summary.gist+(work.length?'，曾委托'+work.join('、'):''))
@@ -152,11 +157,12 @@ export class TripAssistant{
     if(!keyword&&!previous)return ok('这趟还没有可回顾的操作。')
     return fail('no_results','没有找到相关的司机操作摘要。')
   }
-  get notes(){return this.notesStore.rows}
+  get notes(){return this.notesStore.users.get(this.ride.owner)||new Map()}
   async note(args,request,turn){
     const {action,index}=args
     const list=args.list?.trim()
     let items=args.items||[]
+    const ownerId=this.ride.owner
     const read=action==='lists'||action==='show'
     if(!read&&list){
       if(turn.source!=='voice'||/(?:别|不要|不用|先不|暂不|不许|没有让你)(?:再|帮我)?(?:记|改|删|加|写|清|移除|划掉)/.test(request))return refused()
@@ -165,14 +171,16 @@ export class TripAssistant{
       if(action==='clear'&&!/清空|全部清除|(?:全(?:部)?|都)(?:给我)?(?:删|清掉|划掉|移除)|清掉.*所有/.test(request))return refused()
       if(action==='drop'&&(!/删|移除|丢弃/.test(request)||/第.+项|第.+条/.test(request)))return refused()
       if(action==='remove'&&index!=null){
-        const selected=this.notesStore.show(list)?.[index-1]?.text
+        const selected=this.notesStore.show(ownerId,list).items?.[index-1]?.text
         if(index<1||!selected||numberLabel(request,'第','')!==index&&!request.includes(cleanInput(selected)))return refused()
         items=[selected]
       }
       if(action==='add'&&items.some(item=>!noteStated(item,request)))return denied()
       if(items.some(item=>sensitive.test(item)))return denied()
     }
-    const value=this.notesStore.change(action,list,items)
+    let value
+    const runtime={ownerId,notesStore:this.notesStore,sendOutput:(_,out)=>{value=out}}
+    await personalToolHandlers(runtime).notes({callId:turn.id,turnId:turn.id,args:{action,list,items}})
     if(value.error)return fail(value.error_code,value.user_message)
     if(value.status==='ambiguous'){
       const choices=value.candidates||value.ambiguous?.flatMap(x=>x.candidates)||[]
@@ -183,7 +191,7 @@ export class TripAssistant{
     if(value.status==='list_full')return fail('list_full','清单已满。')
     if(action==='lists')return ok(value.lists.length?value.lists.map(x=>x.list+' '+x.count+'项').join('，'):'本趟还没有清单。')
     if(action==='show')return ok(value.items.length?value.list+'，'+value.items.map((v,i)=>(i+1)+'，'+v.text).join('。'):'这张清单是空的。')
-    const count=this.notesStore.lists().find(entry=>entry.list===value.list)?.count||0
+    const count=this.notesStore.lists(ownerId).find(entry=>entry.list===value.list)?.count||0
     this.ride.journal.record('notes.changed',{turn:turn.id,action,count})
     if(action==='add'&&!value.added?.length)return ok('这些条目已经在清单里。',{reused:true})
     const missing=value.not_found?.length?'未找到'+value.not_found.join('、')+'。':''
@@ -201,21 +209,21 @@ export class TripAssistant{
            /只(?:限|在)?(?:这趟|本次|本单|这次)|(?:今天|今晚|这次|现在|临时)(?:我)?(?:想|先|要)/.test(request)))return refused()
       }
     }
-    const scope=args.document||'memory'
+    let value
+    const runtime={ownerId:owner,sessionId:this.ride.id,memoryService:profiles.memory,
+      beginDeferredToolResponse:()=>null,completeDeferredToolResponse:()=>{},
+      onMemoryChanged:()=>this.ride.journal.record('memory.changed',{turn:turn.id,scope:args.document,action:args.action}),
+      sendOutput:(_,out)=>{value=out}}
+    await memoryToolHandlers(runtime).memory({callId:turn.id,turnId:turn.id,callContext:{responseId:turn.id},args})
+    if(value.error)return fail(value.error_code,value.user_message)
     if(args.action==='read'){
-      const docs=profiles.memory.list(owner).filter(d=>scope==='all'||!args.document||scope===d.scope)
-      const content=docs.flatMap(d=>d.content.split('\n')).filter(x=>x&&(!args.query||x.includes(args.query))).join('\n')
+      const content=value.documents.map(d=>d.content).filter(Boolean).join('\n')
       return ok(content||'还没有对应的司机记忆。')
     }
-    try{
-      const change=args.action==='append'?{append:args.content}:{edits:[args]}
-      const {changed}=profiles.memory.apply(owner,[{document:scope,...change}])
-      if(changed)this.ride.journal.record('memory.changed',{turn:turn.id,scope,action:args.action})
-      return ok(changed?'司机记忆已更新。':'记忆没有变化。')
-    }catch{return fail('memory_edit','请确认要修改的记忆内容。')}
+    return ok(value.changed?'司机记忆已更新。':'记忆没有变化。')
   }
   async scheduleStatus(taskId,turn){
-    const task=this.ride.plans.manager.get(taskId,this.ride.plans.ctx)
+    const task=this.ride.plans.ops.get(taskId,this.ride.plans.ctx)
     if(!task?.schedule)return
     const {task_status:status}=await this.scheduler.work('list',{task_id:taskId},turn)
     const detail=status==='scheduled'?'预计 '+clock(task.schedule.at)+' 触发':
@@ -308,7 +316,7 @@ export class TripAssistant{
     }else ride.emit('notice',{kind:'reminder',content:'行程提醒，'+r.text+'。'})
   }
   close(){
-    this.notesStore=new Notebook()
+    this.notesStore=new FrontendNotesStore()
     this.clockTasks?.close()
     this.references.found=[]
   }

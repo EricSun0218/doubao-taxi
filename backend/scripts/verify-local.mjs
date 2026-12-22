@@ -10,11 +10,11 @@ import {replayCorpus,surfaces} from './corpus.mjs'
 import {experiment} from './experiment.mjs'
 import {evidenceRoot} from './voice-corpus.mjs'
 import {definitions} from '../src/contracts.mjs'
-import {cabinTools} from '../engine/tools.mjs'
+import {COCKPIT_TOOL_DEFINITIONS} from '../vendor/qaa/examples/smart-cockpit/service/tools/registry.mjs'
 import {clientBuild} from '../../web/revision.mjs'
 
 const web=fileURLToPath(new URL('../../web/',import.meta.url))
-const records=join(web,'..','.local','浏览器')
+const records=join(web,'..','内部验收','浏览器')
 const load=name=>JSON.parse(readFileSync(join(records,name+'.json'),'utf8'))
 
 function run(entry,id,...args){
@@ -51,22 +51,22 @@ export async function verifyLocal({runtimeOnly=false}={}){
   const id=new Date().toISOString().replace(/\D/g,'')
   const {version,build,promptHash,toolHash}=stamp()
   const report={id,version,build,runtimeOnly,promptHash,toolHash,at:new Date().toISOString(),liveRun:false,ok:false,
-    tools:definitions.length,services:cabinTools.length}
+    tools:definitions.length,services:COCKPIT_TOOL_DEFINITIONS.length}
   mkdirSync(evidenceRoot,{recursive:true})
   try{
     run('build.mjs')
     report.clientBuild=clientBuild()
     report.backend=suite(['test/*.test.mjs'])
     report.client=suite(['test/*.test.mjs'],web)
-    report.engine=suite(['engine/test/*.test.mjs'])
+    report.vendor=suite(['vendor/qaa/server/test/*.test.mjs','vendor/qaa/examples/smart-cockpit/service/test/*.test.mjs','vendor/qaa/examples/smart-cockpit/client/test/*.test.mjs'])
     report.execution=summary(await replayCorpus())
     report.direct=summary(await replayCorpus(surfaces))
     const {outcome}=await experiment()
     report.paired={n:outcome.b.n,baseline:outcome.a.passes,variant:outcome.b.passes,wins:outcome.wins,losses:outcome.losses}
-    console.log('Local checks',JSON.stringify({backend:report.backend,client:report.client,engine:report.engine,
+    console.log('Local checks',JSON.stringify({backend:report.backend,client:report.client,vendor:report.vendor,
       execution:report.execution,direct:report.direct,paired:report.paired}))
-    const {backend,client,engine,execution,direct,paired}=report
-    const runtimePassed=backend.ok&&client.ok&&engine.ok&&engine.count>=167&&
+    const {backend,client,vendor,execution,direct,paired}=report
+    const runtimePassed=backend.ok&&client.ok&&vendor.ok&&vendor.count>=167&&
       execution.count===96&&execution.passed===96&&execution.turns===611&&execution.checkpoints===40&&
       direct.count===46&&direct.passed===46&&paired.variant===64&&paired.losses===0
     if(runtimeOnly){

@@ -6,7 +6,7 @@ import { open } from './support.mjs'
 import { InputHealth } from '../src/input-health.mjs'
 import { mountVoice } from '../src/realtime.mjs'
 import { DoubaoLink,normalizeCall } from '../src/doubao.mjs'
-import {DuplexStream} from '../engine/duplex.mjs'
+import { createDoubaoSeeduplexProtocol } from '../vendor/qaa/server/src/voice/providers/doubao-seeduplex-protocol.mjs'
 
 class Wire extends EventEmitter {
   out=[]
@@ -365,7 +365,7 @@ test('Real provider shapes normalize safely without changing the DSH contract',a
   assert.equal(norm(tc,{action:'increase'},'再高一度，主驾别动。',context).zone,'passenger')
   assert.equal(norm('navigation_start',{destination:'星海书店（读书路8号）'},'导航到星海书店',{places:['星海书店']}).destination,'星海书店')
   assert.equal(norm('vehicle_closure_control',{target:'rear_trunk'}).target,'trunk')
-  const p=new DuplexStream()
+  const p=createDoubaoSeeduplexProtocol()
   const normalized=p.normalizeIncoming({type:'response.function_call_arguments.done',items:[{call_id:'a'},{call_id:'b'}]})
   assert.deepEqual(normalized.map(e=>e.call_id),[undefined,'a','b'])
   assert.equal(normalized[1].response_id,normalized[2].response_id)

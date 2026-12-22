@@ -18,7 +18,11 @@ function Test-TaxiServer {
   } catch {return $false}
 }
 if($Serve -or $Check){
-  if($Check){$env:VOLCENGINE_TTS_API_KEY=$null}
+  $provider=Join-Path $root '.local\provider.ps1'
+  try {
+    if(-not $env:DEEPSEEK_API_KEY -and (Test-Path -LiteralPath $provider)){& $provider}
+    if($Check){$env:VOLCENGINE_TTS_API_KEY=$null}
+  } catch {throw '请检查 Codex 登录和规划服务设置。'}
   if($Check) {
     & $node --input-type=module -e 'import {Ride} from "./src/ride.mjs";const r=await Ride.open();console.log("DSH", r.harness.agent.options.model, r.harness.schemas.length,"tools",Boolean(process.env.DEEPSEEK_API_KEY));await r.close()'
   } else {

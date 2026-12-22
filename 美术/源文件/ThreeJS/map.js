@@ -1,10 +1,10 @@
 // World X maps east, Z maps south. Lengths are in metres.
-export function drawMap(ctx, nav, { route = [], pose, destination, detail = false, height, labels = true } = {}) {
+export function drawMap(ctx, nav, { route = [], pose, destination, detail = false, northUp = false, height, labels = true } = {}) {
   const W = ctx.canvas.width, H = height ?? ctx.canvas.height
   const scale = detail ? W / 445 : Math.min(W / 670, H / 510)
   const p = detail ? pose : { x:48,z:1, yaw:0 }
-  const [cx,cy] = [W/2, H * (detail ? .716 : .50)]
-  const angle = -p.yaw, c = Math.cos(angle), s = Math.sin(angle)
+  const [cx,cy] = [W/2, H * (detail && !northUp ? .716 : .50)]
+  const angle = northUp ? 0 : -p.yaw, c = Math.cos(angle), s = Math.sin(angle)
   const project = ([x,z]) => [cx+scale*((x-p.x)*c-(z-p.z)*s),cy+scale*((x-p.x)*s+(z-p.z)*c)]
   ctx.save()
   ctx.beginPath()

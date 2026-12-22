@@ -1,4 +1,41 @@
-import {STOPS,forecast} from '../engine/landmarks.mjs'
+// Game coordinates and weather seed adapted from Qwen Audio Agent controlled-harness.mjs.
+// Apache-2.0. See vendor/qaa/NOTICE and LICENSE. All in-game services are local.
+const LANDMARKS = new Map([
+  ['西湖', '120.151,30.254'],
+  ['灵隐寺', '120.102,30.241'],
+  ['杭州东站', '120.212,30.291'],
+  ['黄龙体育中心', '120.137,30.272'],
+  ['城西银泰', '120.092,30.307'],
+  ['萧山机场', '120.432,30.236'],
+  ['机场', '120.432,30.236'],
+  ['西溪湿地', '120.064,30.266'],
+  ['滨江家', '120.205,30.188'],
+  ['滨江公司', '120.215,30.211'],
+  ['龙湖滨江天街', '120.210,30.208'],
+  ['阿里西溪园区', '120.030,30.286'],
+])
+
+const WEATHER = Object.freeze({
+  '杭州': Object.freeze({ city: '杭州市', dayweather: '多云', daytemp: '28', nighttemp: '21', daywind: '东', daypower: '3' }),
+  '杭州市': Object.freeze({ city: '杭州市', dayweather: '多云', daytemp: '28', nighttemp: '21', daywind: '东', daypower: '3' }),
+  '上海': Object.freeze({ city: '上海市', dayweather: '小雨', daytemp: '25', nighttemp: '20', daywind: '东南', daypower: '4' }),
+  '上海市': Object.freeze({ city: '上海市', dayweather: '小雨', daytemp: '25', nighttemp: '20', daywind: '东南', daypower: '4' }),
+  '北京': Object.freeze({ city: '北京市', dayweather: '晴', daytemp: '8', nighttemp: '1', daywind: '北', daypower: '3' }),
+  '北京市': Object.freeze({ city: '北京市', dayweather: '晴', daytemp: '8', nighttemp: '1', daywind: '北', daypower: '3' }),
+  '深圳': Object.freeze({ city: '深圳市', dayweather: '阵雨', daytemp: '31', nighttemp: '26', daywind: '南', daypower: '3' }),
+  '深圳市': Object.freeze({ city: '深圳市', dayweather: '阵雨', daytemp: '31', nighttemp: '26', daywind: '南', daypower: '3' }),
+})
+const STOPS = new Map([
+  ...LANDMARKS, ['杭州萧山国际机场', LANDMARKS.get('机场')], ['萧山国际机场', LANDMARKS.get('机场')],
+  ['五常地铁站','120.037,30.284'], ['萧山人民广场','120.262,30.191'],
+  ['西湖景区', LANDMARKS.get('西湖')], ['杭州站', '120.182,30.242'], ['杭州西站', '119.987,30.305'],
+  ['武林广场', '120.161,30.272'], ['断桥', '120.147,30.259'], ['雷峰塔', '120.148,30.231'],
+  ['钱江新城', '120.222,30.247'], ['湖滨银泰', '120.162,30.255'], ['市民中心', '120.209,30.246'],
+  ['西溪园区', LANDMARKS.get('阿里西溪园区')], ['文三路', '120.12,30.27'],
+  ['外滩', '121.490,31.230'], ['上海虹桥站', '121.320,31.197'], ['人民广场', '121.476,31.232'],
+  ['上海站', '121.455,31.249'], ['虹桥机场', '121.337,31.192'], ['机场航站楼', LANDMARKS.get('机场')],
+  ['浙江大学', '120.09,30.311'], ['浙大紫金港校区', '120.09,30.311'], ['博物馆', '120.139,30.249'],
+])
 // Each stop is a spur off a through road. The total detour includes both ramps and its signal delay.
 const spurs = [
   ['c1','青柠咖啡','咖啡店',740,120,true,22,'燕麦拿铁'],
@@ -97,7 +134,7 @@ export function createWorld() {
     services: {
       resolvePlace, searchPlaces,
       searchNearbyPlaces: ({ keywords, radius }) => searchPlaces(keywords).filter(p => p.distance <= radius),
-      weather: forecast,
+      weather: city => structuredClone(WEATHER[city] ?? null),
       drivingRoute(origin,destination,strategy) {
         const [x,y] = origin.split(',').map(Number), [u,v] = destination.split(',').map(Number)
         const meters = Math.max(200, Math.round(Math.hypot((u-x)*96100,(v-y)*110800)))

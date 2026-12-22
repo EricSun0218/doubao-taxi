@@ -1,6 +1,6 @@
 import {paired} from '../src/quality.mjs'
 import {digest} from '../src/contracts.mjs'
-import {scoreTrace} from '../bench/score.mjs'
+import {scoreTrace} from '../vendor/qaa/examples/smart-cockpit/bench/evaluator/score.mjs'
 
 // Each observation is one scenario, regardless of the number of tool calls.
 // The registered primary comparison and its release criteria stay separate.
@@ -9,7 +9,7 @@ const same=xs=>new Set(xs).size===1
 const hit=(r,metric)=>!r.error&&r[metric]===true
 
 // One model decision per fixture. Parallel siblings have no required order.
-// Run the call matcher on the same multiset tested by the selection rubric.
+// Use the upstream aligner on the same multiset tested by the selection rubric.
 // Arguments are checked by state and receipt assertions, not inferred here.
 const calls=names=>names.toSorted().map(name=>({name,turn_index:0}))
 export function toolDiagnostics(keys,details){

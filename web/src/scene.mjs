@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {drawMap} from '../../美术/源文件/ThreeJS/map.js'
-import {PoseStream,clamp,wrap} from './motion.mjs'
+import {PoseStream,clamp,wrap,steeringDegrees} from './motion.mjs'
 import {instruments} from './instruments.mjs'
 import {street,contactMaterial} from './traffic.mjs'
 import {boarding} from './boarding.mjs'
@@ -68,10 +68,10 @@ export async function scene({canvas,data,ready,choose,fail}){
   for(const id of Object.keys(faceStyles))avatars[id]=portrait(renderer,models[id],id)
   const cab=models.Cockpit
   cab.getObjectByName('Seat_Driver').add(models.Player)
-  const dashboard=instruments(cab,map,portraitImage)
   const shade=contactMaterial()
   const traffic=street(world,models,map,shade)
   const game=document.getElementById('game'),pickup=boarding(cab,models,avatars,shade,game)
+  const dashboard=instruments(cab,map,portraitImage)
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();paused=true;pickup.reset();fail('3D 画面连接中断，请刷新恢复')})
   const sky=skyMesh(),sun=new T.DirectionalLight(0xffe2bc,2.84)
   const fill=new T.DirectionalLight(0xfff1d6,1.83)
@@ -125,8 +125,8 @@ export async function scene({canvas,data,ready,choose,fail}){
     const sx=drag.x-e.clientX,sy=e.clientY-drag.y
     if(!drag.moved&&Math.hypot(sx,sy)<5)return
     drag.moved=true
-    targetX=clamp(drag.yaw+sx*.132,-84,84)
-    targetY=clamp(drag.pitch+sy*.135,-53,38)
+    targetX=clamp(drag.yaw+sx*.132,-180,180)
+    targetY=clamp(drag.pitch+sy*.135,-53,85)
     canvas.classList.add('looking')
   })
   canvas.addEventListener('pointerup',e=>{
@@ -183,17 +183,21 @@ export async function scene({canvas,data,ready,choose,fail}){
     const passengerYaw=clamp(Math.atan2(shot.x+.405,.055-forward-shot.z)/rad,0,98)
     const angle=T.MathUtils.lerp(1.1+lookX,passengerYaw,focus)
     const right=T.MathUtils.smoothstep(lookX,12,67)
+    const back=T.MathUtils.smoothstep(Math.abs(lookX),86,148)
     const sideFov=clamp(2/rad*Math.atan(Math.tan(27*rad)/aspect),78,101)
-    const field=fov+Math.max(focus,right)*(sideFov-fov)
+    const field=fov+Math.max(focus,right,back)*(sideFov-fov)
     if(cam.fov!==field){cam.fov=field;cam.updateProjectionMatrix()}
-    const seat=Math.max(align,focus,right)
-    cam.position.set(-.17-.245*seat,1.31+bob,.028+.027*seat-forward*focus-.11*right).applyAxisAngle(up,-theta).add(cab.position)
+    const v=data.state.vehicle
+    const offset=dashboard.move(v,steeringDegrees(turn),dt,now,data.calm,boardingNow)
+    const seat=Math.max(align,focus,right,back)
+    // Lean toward the centreline to look through the gap between headrests.
+    cam.position.set((-.17-.245*seat)*(1-back),1.31+bob,.028+.027*seat-forward*focus-.11*right+.21*back+offset).applyAxisAngle(up,-theta).add(cab.position)
     cam.rotation.set(T.MathUtils.lerp(lookY-9.3,-10,focus)*rad,-theta-angle*rad,data.calm?0:-lean,'YXZ')
     sky.position.copy(cam.position)
-    const v=data.state.vehicle
     if(v.flashLightsCount!==lastFlash){blinkUntil=now+1000;lastFlash=v.flashLightsCount}
-    headlamp.intensity=v.headlights||now<blinkUntil&&Math.floor(now/160)%2?47:0
-    dashboard.move(v,turn*88,dt)
+    const flash=now<blinkUntil&&Math.floor((blinkUntil-now)/160)%2===0
+    headlamp.intensity=flash?145:v.headlights?47:0
+    data.flash=flash
     dashboard.draw(data,pose,now)
     traffic(pose,data.active&&!boardingNow,data.lane)
     if(dirty||lastShade<0||(moving||boardingNow)&&now-lastShade>86||data.active!==priorActive){

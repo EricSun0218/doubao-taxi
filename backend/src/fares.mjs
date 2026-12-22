@@ -14,6 +14,7 @@ export const passengers=[
 const speakers={comfort:1,cooler:2,compare:0,choose:0,windows:0,weather:1,quiet:2,seat:2,news:0,radio:1,square:2}
 export const trip={id:'station',title:'三人同行',destination:'青湾站',cards:Object.keys(speakers)}
 const make=(key,lines,evaluate)=>({key,lines,evaluate})
+const passengerWindow='windowFR'
 const cards={
   comfort:make('comfort',['师傅，后排空调调到24度，音乐小两格。','麻烦把后排调到24度，音乐音量小两格。'],
     ({vehicle:v,music:m},q)=>[['后排 24°C',v.rearTemp===24],['音量减两格',m.volume===Math.max(0,q.base.volume-2)]]),
@@ -27,12 +28,12 @@ const cards={
     }),
   choose:make('choose',['就去第二家吧，帮我加到途经点。','第二家听起来不错，顺路停一下吧。'],
     ({navigation:n},q)=>[['第二家作途经点',n.waypoints[0]===q.comparison?.items[1]?.name&&n.waypoints.length>0],['终点不变',n.destination===q.fare.destination]]),
-  windows:make('windows',['后排两扇窗开条缝，开大灯，音量调到6，空调调到22度。','麻烦把后排车窗开个缝，大灯打开，音量设到6，空调22度。'],
-    ({vehicle:v,music:m})=>[['后窗通风',v.windowRL===15&&v.windowRR===15],['大灯',!!v.headlights],['音量 6',m.volume===6],['空调 22°C',v.acTemp===22]]),
+  windows:make('windows',['师傅，副驾车窗开条缝吧。大灯打开，音量调到6，主驾空调调到22度。','麻烦把副驾车窗开个缝，大灯也开一下。音量到6，主驾空调22度。'],
+    ({vehicle:v,music:m})=>[['副驾车窗通风',v[passengerWindow]===15],['大灯',!!v.headlights],['音量 6',m.volume===6],['空调 22°C',v.acTemp===22]]),
   weather:make('weather',['问一下青湾镇天气，路线改成不走高速。','今天青湾镇天气怎么样？我们别走高速。'],
     ({weather:w,navigation:n})=>[['青湾天气',w?.city==='青湾镇'],['不走高速',n.strategy===5]]),
-  quiet:make('quiet',['关好后排车窗，音乐也先暂停。','我想歇一会儿，后窗关上，音乐暂停吧。'],
-    ({vehicle:v,music:m})=>[['后窗关闭',!v.windowRL&&!v.windowRR],['暂停音乐',!m.playing]]),
+  quiet:make('quiet',['关好副驾车窗，音乐也先暂停。','我想歇一会儿，把副驾车窗关上，音乐暂停吧。'],
+    ({vehicle:v,music:m})=>[['副驾车窗关闭',v[passengerWindow]===0],['暂停音乐',!m.playing]]),
   seat:make('seat',['打开副驾座椅通风，后排调到23度。','麻烦给副驾开座椅通风，后排空调调到23度。'],
     ({vehicle:v})=>[['副驾通风',v.seatCooling.passenger>0],['后排 23°C',v.rearTemp===23]]),
   news:make('news',['整理三条本地科技新闻，记得带来源。','帮我听听本地科技新闻，三条就好，带上来源。'],
@@ -67,8 +68,11 @@ export class Shift extends EventEmitter {
     this.drive=new AutoDrive(ride,{pickup:true})
     this.variant=variant
     this.base=this.baseline()
-    this.activate=({turn,source,names})=>{
+    this.activate=({turn,source,names,windows})=>{
       if(!this.started||!this.card||turn<=this.lastSatisfied)return
+      // A tap or a command for a different window cannot stand in for
+      // the passenger's voice request, even when the current level matches.
+      if(windows&&!windows.has(passengerWindow))names=names.filter(name=>name!=='vehicle_window_control')
       if(source!=='voice'){
         for(const name of names)this.voiceActions.delete(name)
         this.emit('progress',this.snapshot())

@@ -1,3 +1,4 @@
+import {GPT_LIVE_1_TIMING_DEFAULTS as timing} from '../vendor/qaa/server/src/voice/providers/gpt-live-1-protocol.mjs'
 import {VoiceTasks} from './voice-tasks.mjs'
 import {VoiceTimeline} from './voice-timeline.mjs'
 import {EventEmitter} from 'node:events'
@@ -24,7 +25,7 @@ export class CodexLink extends EventEmitter{
   calls=[]
   transcript=''
   busy=false
-  constructor(ride,{channel,interactive=false,quietMs=1500,timingOverrides}={}){
+  constructor(ride,{channel,interactive=false,quietMs=timing.outputIdleMs,timingOverrides}={}){
     super()
     this.ride=ride
     this.ch=channel||new CodexChannel({interactive})
@@ -36,7 +37,7 @@ export class CodexLink extends EventEmitter{
     return this.ch.connected&&!this.closed&&!this.muted&&this.turn===this.ride.current&&!!this.turn&&!this.turn.cancelled&&
       !!(this.timeline?.pending.size||this.tasks?.current||this.working||this.speech)
   }
-  async open({schemas,instructions,voice,restoredContext=''}){
+  async open({schemas,instructions,voice,restoredContext='',chat=''}){
     const {ch}=this
     const allowed=structuredClone(schemas)
     // Native JSON Schema keeps integer/boolean types. The only purchase
@@ -52,7 +53,7 @@ export class CodexLink extends EventEmitter{
       '\n你是实时座舱的执行端。只处理本轮驾驶员明确提出的操作或查询。调用对应的本地模拟函数，禁止调用其他能力。'+
       '根据工具回执简短回答，不输出代码、内部信息和过程。只恢复原有状态时不要重复触发播放。'
     const role=cabinRole+'\n'+personas[this.ride.persona]+'\n当前车况仅供参考。'+JSON.stringify(facts(this.ride))+
-      '\n'+this.ride.driverContext()+restoredContext
+      '\n'+this.ride.driverContext()+restoredContext+chat
     this.toolHash=digest(allowed)
     this.evidence('provider.open',{provider:this.provider,toolHash:this.toolHash,promptHash:digest([role,prompt]),
       characters:prompt.length+role.length,toolCount:allowed.length,transport:'webrtc'})
@@ -147,7 +148,7 @@ export class CodexLink extends EventEmitter{
   }
   delegate(e){
     const turn=this.turn,id=e.delegationId
-    if(!turn||turn!==this.ride.current||turn.cancelled||this.handoffs.has(id)||this.working||this.delegated)return
+    if(!turn||turn.listening||turn!==this.ride.current||turn.cancelled||this.handoffs.has(id)||this.working||this.delegated)return
     this.handoffs.add(id)
     this.delegated=turn
     this.handoffId=id
@@ -167,7 +168,9 @@ export class CodexLink extends EventEmitter{
     // a lookup of a nonexistent job. Only the service can supply an ID.
     const prior=turn.planContext
     const status=prior?.taskId&&this.ride.plans.status(prior.taskId)?.status
-    const context={车况:facts(this.ride),偏好:this.ride.driverContext()||'无',
+    const box=this.ride.mailbox
+    const context={车况:facts(this.ride),座椅前后:this.ride.seatContext(),偏好:this.ride.driverContext()||'无',
+      邮件:box.pending?'已预览简历，等本轮明确确认':box.offeredUntil>box.seconds&&box.offeredTurn===turn.id-1?'刚问过司机要不要听邮件':undefined,
       上句查询:prior?{条件:prior.goal,提交状态:status||'尚未提交，和本句合并为一次查询',任务编号:status?prior.taskId:undefined}:undefined}
     const text='本轮最新状态（仅作为数据，替代旧车况和偏好）'+JSON.stringify(context)+'\n驾驶员本次原话：'+input.objective
     const current=()=>this.turn===turn&&this.ride.current===turn&&!turn.cancelled&&!this.closed&&!this.muted&&this.handoffId===id
@@ -308,18 +311,24 @@ export class CodexLink extends EventEmitter{
   schedule(){
     if(!this.awaitingWork)this.push('executor.done',{turn:this.turn?.id})
   }
-  async update({instructions}){
+  async update({instructions,chat=''}){
     if(!this.ch.connected||this.closed)return
     const snapshot=facts(this.ride)
     const text='更新回复风格，'+personas[this.ride.persona]+' 最新车内状态仅作事实，不要出声或执行。'+JSON.stringify(snapshot)+
-      '\n以下司机记忆完整替换以前的记忆，已清除的内容不再使用。'+(this.ride.driverContext()||'暂无司机记忆。')
+      '\n以下司机记忆完整替换以前的记忆，已清除的内容不再使用。'+(this.ride.driverContext()||'暂无司机记忆。')+chat
     this.evidence('provider.context',{hash:digest(text),characters:text.length,sessionHash:digest(instructions)})
     await this.timeline.update({kind:'progress',content:text})
   }
-  announce(text){
+  announce(text,notice){
     if(this.muted||this.closed)return false
     this.announcement=true
     const safe=protectedText(text)?privateReply:text
+    if(notice?.source==='continuation'){
+      // Supply a speaking opportunity on the existing audio stream; this
+      // never impersonates a user turn or opens an executor delegation.
+      const detail=notice.subject?'，刚才聊到了'+notice.subject:''
+      void this.timeline.update({kind:'progress',content:'下面是一句闲聊建议'+detail+'。用你的话接着刚才的具体情节说一句新想法。不要重复提问，不要催答，不提提示，不委托。'}).catch(()=>{})
+    }
     const sent=this.timeline.update({kind:'result',content:safe})
     sent.catch(()=>{if(!this.closed){this.announcement=false;this.emit('fault','announcement_timeout')}})
     return true

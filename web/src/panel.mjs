@@ -1,11 +1,12 @@
 import {$,button,icon,html,e,formatTime,dist} from './icons.mjs'
 import {strategyLabels,level} from './motion.mjs'
+import {rails,seatName,seatOffset} from '../../backend/src/seats.mjs'
 import {labBody,labAction} from './study.mjs'
 import {benchBody,benchField,benchAction,benchEvent} from './workbench.mjs'
 
-const titles={map:'导航',controls:'座舱',settings:'语音设置',detailsJob:'查询与任务',skill:'技能详情',
+const titles={chat:'本趟聊天记录',mailbox:'游戏邮箱',outbox:'游戏邮箱',mailReply:'回复 HR',map:'导航',controls:'座舱',settings:'语音设置',detailsJob:'查询与任务',skill:'技能详情',
   experiments:'座舱实验室',cases:'座舱实验室',lab:'座舱实验室',desk:'座舱实验室',scores:'座舱实验室',release:'座舱实验室',history:'座舱实验室'}
-const groups=[{controls:'车控',map:'路线',detailsJob:'任务',settings:'设置'},{experiments:'实验管理',cases:'用例与归因',lab:'对话追踪',scores:'业务回归',release:'版本发布'}]
+const groups=[{controls:'车控',map:'路线',detailsJob:'任务',settings:'设置'},{experiments:'实验管理',cases:'用例与归因',lab:'对话追踪',scores:'业务回归',release:'版本发布'},{mailbox:'收件箱',outbox:'已发送'}]
 const choices=(items,selected)=>Object.entries(items).map(([key,val])=>'<option value="'+e(key)+'" '+(key===String(selected)?'selected':'')+'>'+e(val)+'</option>').join('')
 const line=(key,value)=>'<div class="row"><span>'+e(key)+'</span><b>'+e(value)+'</b></div>'
 const stepper=(label,key,v,min,max,unit='')=>'<div class="row"><span>'+label+'</span><div class="stepper">'+
@@ -16,17 +17,36 @@ const section=(title,content)=>'<h2>'+title+'</h2><section class="block">'+conte
 const percent=x=>Math.round(level(x)*100)+'%'
 const sourceName={radio:'青湾广播',usb:'本地音乐',bluetooth:'蓝牙',qq_music:'在线音乐'}
 
+function seats(v){
+  const levels=(seat,kind,label,val)=>'<label>'+label+'<select data-comfort="'+kind+'" data-seat="'+seat+
+    '" aria-label="'+seatName[seat]+'座椅'+label+'">'+choices({0:'关',1:'1 档',2:'2 档',3:'3 档'},val)+'</select></label>'
+  return Object.entries(seatName).map(([seat,name])=>{
+    const cm=v.seatPosition?.[seat]||0
+    const move=(key,title,disabled)=>button('slideSeat',title,'','subtle',
+      'data-seat="'+seat+'" data-move="'+key+'" aria-label="'+name+'座椅'+title+'"'+(disabled?' disabled':''))
+    return '<div class="seat-row"><div class="seat-modes"><b>'+name+'</b>'+
+      levels(seat,'seatHeat','加热',v.seatHeating[seat])+levels(seat,'seatCool','通风',v.seatCooling[seat])+
+      '</div>'+(v.autoSeatClimate?.[seat]?hints('自动温控已开'):'')+
+      (rails[seat]?'<div class="seat-slide"><span>'+seatOffset(cm)+'</span>'+
+        move('forward','前移',cm<=rails[seat][0])+move('backward','后移',cm>=rails[seat][1])+move('reset','复位',!cm)+'</div>':'')+'</div>'
+  }).join('')
+}
 function cabin(d){
   const {vehicle:v,music:m,weather:w}=d.state
   const tune=stepper('主驾','driver',v.acTemp,16,32,'°')+stepper('副驾','passenger',v.passengerTemp,16,32,'°')+stepper('后排','rear',v.rearTemp,16,32,'°')
   const playback='<div class="track">'+icon('note',26)+'<div><b>'+e(m.track?.title||'无曲目')+'</b><p>'+e(m.track?.artist)+' · '+e(sourceName[m.source]||m.source)+' · '+(m.playing?m.muted?'已静音':'播放中':'暂停')+'</p></div></div>'
   const systems=line('前窗 · 左 / 右',percent(v.windowFL)+' / '+percent(v.windowFR))+line('后窗 · 左 / 右',percent(v.windowRL)+' / '+percent(v.windowRR))+
     line('天窗',v.sunroof==='tilt'?'翘起':v.sunroof==='stopped'?'已停止':percent(v.sunroof))+line('大灯',v.headlights?'已开启':'关闭')+
-    line('座椅通风 · 主 / 副',v.seatCooling.driver+' / '+v.seatCooling.passenger)+line('座椅加热 · 主 / 副',v.seatHeating.driver+' / '+v.seatHeating.passenger)+
+    line('方向盘加热',(v.steeringWheelHeatLevel?v.steeringWheelHeatLevel+' 档':'关闭')+(v.autoSteeringWheelHeat?' · 自动':''))+
     line('前 / 后备箱',[v.frontTrunk,v.rearTrunk].map(val=>val?'开启':'关闭').join(' / '))+
     line('充电口',v.chargePort?'打开':'关闭')+line('充电设置',v.chargeLimit+'% · '+v.chargingAmps+' A')+
+    line('充电',(v.charging?'充电中':'未充电')+(v.chargeMode==='max_range'?' · 长续航':' · 标准'))+
+    line('充电计划',(v.chargeSchedules?.length||0)+' 项')+
+    (v.chargeSchedules||[]).map(s=>line(s.time||s.id,s.enabled?'已启用':'已暂停')).join('')+
     line(w?.city||'天气',(w?.dayweather||'暂无')+' '+(w?.daytemp||'')+'°C')
-  return section('分区温度',tune+line('空调',v.ac?('已开 · 风量 '+v.acFan+' 档'):'已关闭'))+
+  return section('分区温度',tune+line('空调',v.ac?((v.acMode==='heat'?'制热':'制冷')+' · 风量 '+v.acFan+' 档'):'已关闭')+
+      (v.preconditioning?line('预处理','已开启'):''))+
+    section('座椅',seats(v))+
     section('车载音乐',playback+stepper('媒体音量','volume',m.volume,0,11)+
       '<details><summary>本地曲库 · '+m.catalog.length+' 首</summary>'+m.catalog.map(t=>line(t.title,t.artist+(m.favorites.includes(t.id)?' · 已收藏':''))).join('')+'</details>')+
     section('车辆状态',systems)+button('settings','调整助手音色和音量','gear','subtle')
@@ -37,6 +57,7 @@ function mapBody(d){
     '<div id="position" class="journey-row"></div>'
   const current=section(n.status==='preview'?'路线预览':'当前路线',line('行程终点',n.destination||'未设定')+
     n.waypoints.map((w,i)=>line('途经 '+(i+1),w)).join('')+
+    (n.favorites||[]).map(p=>line(p.label,p.name)).join('')+
     '<label class="row"><span>路线偏好</span><select id="strategy">'+choices(strategyLabels,n.strategy)+'</select></label>'+
     line('导航语音',n.muted?'静音':({brief:'简洁',standard:'标准',detailed:'详细'})[n.broadcast]||n.broadcast))
   return content+(d.preview?section('仅预览 · '+e(d.preview.name),'<canvas id="preview" width="1005" height="765"></canvas>'):'')+current
@@ -57,7 +78,8 @@ function settings(d,sound){
   const speakers=d.provider==='doubao-seeduplex'?{vivi:'Vivi',yunzhou:'云舟'}:{juniper:'Juniper',cove:'Cove'}
   const profile='<label class="row"><span>语音服务</span><select id="voiceProvider">'+choices({'doubao-seeduplex':'豆包实时语音（计费）','codex-live':'Codex 实时语音'},d.provider)+'</select></label>'+
     '<label class="row"><span>助手音色</span><select id="speaker">'+choices(speakers,d.voice)+'</select></label>'+
-    '<label class="row"><span>对话风格</span><select id="persona">'+choices({action:'简洁干练',healer:'温和耐心',sharp:'轻松幽默'},d.persona)+'</select></label>'+
+    '<label class="row"><span>助手性格</span><select id="persona">'+choices({sharp:'轻松幽默',healer:'温和耐心',curious:'好奇健谈',action:'简洁干练'},d.persona)+'</select></label>'+
+    (d.chatMode?'<label class="row"><span>主动聊天</span><select id="chatMode">'+choices({both:'定时和事件',timer:'仅定时',event:'仅事件',off:'关闭'},d.chatMode)+'</select></label>':'')+
     '<label class="row"><span>助手音量</span><input type="range" min="0.15" max="1" step=".01" id="outputVolume" value="'+sound.outputVolume+'"></label>'+
     '<label class="row"><span>音乐与音效</span><input type="range" min="0" max="1" step=".01" id="ambience" value="'+sound.ambience+'"></label>'
   return section('语音',profile)+
@@ -66,7 +88,7 @@ function settings(d,sound){
     section('视角与显示','<label class="row"><span>减少镜头晃动</span><input id="calm" type="checkbox" '+(d.calm?'checked':'')+'></label>'+
       '<label class="row"><span>锁定高画质</span><input id="quality" type="checkbox" '+(d.highQuality?'checked':'')+'></label>'+button('resetView','回到主视角','refresh','subtle'))+
     section('隐私与许可','<details><summary>语音和本机数据</summary>'+hints('开麦后由所选服务处理语音。Codex 使用账号额度，豆包由火山引擎计费。复杂规划会将任务条件交给 DeepSeek。静音或切出页面即释放麦克风。')+
-      hints('本地保存脱敏操作事件、已确认的司机偏好和自定义技能。不保存录音和逐字对话，模拟点单不扣款。')+
+      hints('聊天记录在麦克风旁打开，刷新页面清空。本机保存脱敏操作事件、已确认的司机偏好和自定义技能。点单和邮件均为模拟。')+
       '</details><a href="/credits" target="_blank" rel="noopener">开源组件与许可</a>')
 }
 function tasks(d){
@@ -89,6 +111,22 @@ function tasks(d){
       '<div class="news"><b>'+(i+1)+'　'+e(p.name)+'</b><p>绕行 '+Math.floor(p.seconds/60)+' 分 '+p.seconds%60+' 秒 · '+(p.open?'营业中':'已打烊')+' · '+(p.parking?'有车位':'无车位')+'</p></div>').join('')+
     (j.status==='failed'?hints(e(j.content)):'')+hints('地图、店铺与资讯均为青湾镇的游戏数据。'))).join(''):
     places?'':section('行程任务',hints('暂无查询')))+orderBox
+}
+function mailBody(d,folder){
+  const {inbox,reply,sent}=d.mailbox||{}
+  const note=hints('仅在本趟游戏中收发，使用虚构简历。请勿填写个人信息。')
+  if(folder==='outbox'&&!sent)return section('已发送',hints('还没有发出邮件。'))+note
+  if(!inbox)return section('收件箱',hints('暂无新邮件。'))+note
+  if(folder==='mailbox'){
+    return section(e(inbox.subject),line('发件人',inbox.from)+'<p class="plain">'+e(inbox.body)+'</p>'+
+      '<div class="buttons">'+(sent?button('outbox','已回复 · 查看邮件','check','subtle'):button('mailReply','回复并附上简历','mail','primary'))+'</div>')+note
+  }
+  const letter=sent||reply
+  const content=sent?'<p class="mail-body">'+e(letter.body)+'</p>':
+    '<label class="mail-edit">回信内容<textarea id="mailBody" maxlength="240" rows="4">'+e(d.mailDraft??reply.body)+'</textarea></label>'
+  return section(e(letter.subject),line('收件人',letter.to)+content)+
+    section('附件 · '+e(letter.attachment.name),'<p class="mail-body">'+e(letter.attachment.text)+'</p>')+
+    note+(sent?'':'<div class="buttons">'+button('sendResume','确认发送简历','mail','primary')+button('mailbox','返回收件箱','','subtle')+'</div>')
 }
 function skill(d){
   const s=d.skill
@@ -123,15 +161,17 @@ export function drawer(api){
   function refresh(...keys){
     if(!current||!d.fare||keys.length&&!keys.includes(current))return
     const top=body.scrollTop
-    const content=({controls:()=>cabin(d),map:()=>mapBody(d),settings:()=>settings(d,sound),
+    const follow=current==='chat'&&top+body.clientHeight>=body.scrollHeight-55
+    const content=({chat:()=>d.chat.body(),controls:()=>cabin(d),map:()=>mapBody(d),settings:()=>settings(d,sound),
       detailsJob:()=>tasks(d),skill:()=>skill(d)})[current]
-    if(isBench(current))html(body,benchBody(current,d,ui))
+    if(['mailbox','outbox','mailReply'].includes(current))html(body,mailBody(d,current))
+    else if(isBench(current))html(body,benchBody(current,d,ui))
     else {
       const link=current==='lab'?button('history','查看历史行程','clock','subtle'):
         current==='desk'?button('experiments','返回实验管理','','subtle'):''
       html(body,content?content():link+labBody(current,d,lab))
     }
-    body.scrollTop=top
+    body.scrollTop=follow?body.scrollHeight:top
     if(current==='map')move(true)
   }
   function move(force=false){
@@ -146,6 +186,8 @@ export function drawer(api){
     html($('position'),'<b>'+e(p.street)+'</b><span>已行驶 '+dist(p.odometer)+'</span>')
   }
   function hide(){
+    if(current==='chat')html(body,'')
+    if(current)send({type:'panel',open:false})
     current=''
     pane.hidden=$('shade').hidden=true
     $('game').inert=false
@@ -153,7 +195,7 @@ export function drawer(api){
   }
   function show(key,{preserve=false}={}){
     if(!d.fare||!titles[key])return
-    if(!current)back=document.activeElement
+    if(!current){back=document.activeElement;send({type:'panel',open:true})}
     if(key==='lab'&&!preserve){lab.id=lab.turn=lab.view=lab.to=null;lab.follow=true}
     current=key
     $('game').inert=true
@@ -167,16 +209,24 @@ export function drawer(api){
     if(tabs)html($('tabs'),Object.entries(tabs).map(([k,title])=>button(k,title,'',parent===k?'active':'')).join(''))
     body.scrollTop=0
     refresh()
+    if(key==='chat')body.scrollTop=body.scrollHeight
     if(key==='desk')send({type:'study'})
     if(key==='lab')send({type:'trace',id:lab.id||undefined})
     if(isBench(key)){
       if(!d.bench||!ui.submitting&&!d.bench.active&&ui.page==='list')send({type:'bench',id:d.bench?.current?.id})
     }else if(Object.hasOwn(groups[1],parent))send({type:'report'})
     if(key==='settings')send({type:'details'})
+    if(key==='mailbox'&&d.mailbox?.unread)send({type:'mail.read'})
+    if(key==='mailReply')return $('mailBody')?.focus({preventScroll:true})
     $('close').focus({preventScroll:true})
   }
   function action(key,el){
     if(key==='close')return hide()
+    if(key==='sendResume'){
+      const body=$('mailBody').value.trim()
+      if(!body)return toast('请填写回信内容。')
+      return send({type:'mail.send',body})
+    }
     if(key.startsWith('bench.'))return benchAction(key.slice(6),el,workspace)
     if(key==='experiments'&&ui.page!=='design')ui.page='list'
     if(key==='cases'&&d.bench?.current?.error){
@@ -184,6 +234,7 @@ export function drawer(api){
       if(run)send({type:'bench',id:run.id})
     }
     if(key==='resetView'){d.view.snap();$('reset').hidden=true;return hide()}
+    if(key==='slideSeat')return send({type:'tap',kind:'seatPosition',seat:el.dataset.seat,action:el.dataset.move})
     if(key==='step'){
       const zone=el.dataset.key
       return send({type:'tap',kind:zone==='volume'?'volume':'temperature',zone,value:Number(el.dataset.value)})
@@ -208,11 +259,14 @@ export function drawer(api){
   pane.oncompositionend=({target:t})=>{ui.composing=false;if(isBench(current))benchField(t,'input',workspace)}
   pane.oninput=({target:t})=>{
     if(isBench(current))return benchField(t,'input',workspace)
+    if(t.id==='mailBody')d.mailDraft=t.value
     if(['outputVolume','ambience'].includes(t.id))sound.setGain(t.id,t.value)
   }
   pane.onchange=({target:t})=>{
     if(isBench(current))return benchField(t,'change',workspace)
+    if(t.dataset.comfort)send({type:'tap',kind:t.dataset.comfort,seat:t.dataset.seat,value:+t.value})
     if(t.id==='strategy')send({type:'tap',kind:'strategy',value:+t.value})
+    if(t.id==='chatMode')send({type:'config',chatMode:t.value})
     if(t.id==='voiceProvider')send({type:'config',provider:t.value})
     if(t.id==='speaker'||t.id==='persona')send({type:'config',voice:$('speaker').value,persona:$('persona').value})
     if(t.id==='calm')d.calm=t.checked
@@ -228,6 +282,11 @@ export function drawer(api){
     else if(!ev.shiftKey&&document.activeElement===list.at(-1)){ev.preventDefault();list[0]?.focus()}
   }
   return {refresh,move,show,hide,action,experiment:ev=>benchEvent(ev,workspace),isLive:()=>current==='lab'&&!lab.id&&!lab.to,
+    mail:change=>{
+      if(current==='mailReply'&&change==='sent')return show('outbox')
+      if(current==='mailbox'&&d.mailbox?.unread)send({type:'mail.read'})
+      refresh('mailbox','outbox')
+    },
     inspect:view=>{
       if(current!=='lab'||view.id!==(lab.id||d.id))return
       if(!lab.to){lab.index=view.events;lab.max=view.events.at(-1)?.seq}

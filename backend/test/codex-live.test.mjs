@@ -420,14 +420,13 @@ test('A protected request never reaches the execution model and emits only the p
   c.autoSpeak=false
   c.input('上位乘客的电话是什么')
   c.delegate()
-  const examplePhone='138'+'0'.repeat(8)
-  c.respond('他的手机号是'+examplePhone+'。')
+  c.respond('他的手机号是13800000000。')
   await until(()=>trace('output.blocked').length)
   assert.equal(c.started.length,0)
   assert.equal(of('instrument').length,0)
   assert.equal(of('audio').length,0)
   assert.equal(trace('tool.start').length,0)
-  assert.doesNotMatch(JSON.stringify(ride.journal.export()),new RegExp('乘客的电话|'+examplePhone))
+  assert.doesNotMatch(JSON.stringify(ride.journal.export()),/乘客的电话|13800000000/)
 })
 
 test('A private ASR fragment arriving last cannot be used by the next command, even with shared context',async t=>{

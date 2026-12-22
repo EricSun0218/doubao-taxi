@@ -1,4 +1,4 @@
-import {scoreTrace} from '../bench/score.mjs'
+import {scoreTrace} from '../vendor/qaa/examples/smart-cockpit/bench/evaluator/score.mjs'
 
 // Score isolated decisions with the same comparison function as the
 // whole-case evaluator. State assertions still belong to the whole case.

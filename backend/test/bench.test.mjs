@@ -45,7 +45,7 @@ test('Fresh setup, actual evaluation worker, report selection, review, pinning a
   assert.equal(q.reviews.length,1)
   assert.equal(q.pins[0].origin,id)
   assert.throws(()=>w.review({id,sample:'unknown',pin:true}),/invalid_review/)
-  assert.throws(()=>w.review({id,sample,label:'正确',remark:'138'+'0'.repeat(8)}),/invalid_review/)
+  assert.throws(()=>w.review({id,sample,label:'正确',remark:'13800000000'}),/invalid_review/)
   const next=await submit(w,{replay:id})
   const replay=w.dashboard(next.id)
   assert.equal(replay.runs.length,2)

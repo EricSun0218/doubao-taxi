@@ -11,6 +11,7 @@ export function projection({vehicle:v,music:m,navigation:n,weather:w,flashbuy:f}
     chargeLimit:v.chargeLimit,amps:v.chargingAmps,acMode:v.acMode,preheat:v.preconditioning,flash:v.flashLightsCount,
     steeringHeat:v.steeringWheelHeatLevel,steeringAuto:v.autoSteeringWheelHeat,
     heater:v.seatHeating.driver,passengerHeat:v.seatHeating.passenger,rlHeat:v.seatHeating.rearLeft,rrHeat:v.seatHeating.rearRight,
+    driverSeat:v.seatPosition?.driver??0,passengerSeat:v.seatPosition?.passenger??0,
     driverVent:v.seatCooling.driver,passengerVent:v.seatCooling.passenger,rlVent:v.seatCooling.rearLeft,rrVent:v.seatCooling.rearRight,
     autoDriver:v.autoSeatClimate.driver,autoPassenger:v.autoSeatClimate.passenger,autoRL:v.autoSeatClimate.rearLeft,autoRR:v.autoSeatClimate.rearRight,
     volume:m.volume,

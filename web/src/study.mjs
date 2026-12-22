@@ -9,7 +9,7 @@ const grid=(...a)=>'<div class="tiles">'+a.join('')+'</div>'
 const time=n=>Number.isFinite(n)?(n>=1000?(n/1000).toFixed(2)+' s':Math.round(n*100)/100+' ms'):'—'
 const source={voice:'语音',setup:'接单',tap:'触控',event:'事件',workflow:'工作流'}
 const phases={'safety.simulation':'仅模拟车控','provider.delayed':'执行端等待过长','provider.segment':'语音片段归属','provider.waiting':'等待续接确认','provider.handoff':'委托执行','provider.accepted':'任务受理','provider.revised':'转写补全','privacy.request':'受保护请求','provider.receipt':'提交结果播报','provider.receipt_ack':'语音端收到结果','provider.receipt_voice':'结果播报首字','provider.receipt_failed':'播报未确认','provider.execution_failed':'执行端启动失败','provider.bound':'关联执行端','provider.rejected':'执行请求退回','provider.finished':'执行端结束','tool.start':'工具开始','tools.ack':'工具回执','playback.finish':'播放结束','instrument.ready':'车况回显','response.first_text':'模型首字','response.first_audio':'模型首音','audio.ready':'音频放行','playback.start':'客户端起播','playback.audible':'首个有声样本','output.blocked':'拦截','audio.interrupt':'打断','task.completed':'后台完成','task.failed':'后台失败'}
-const fields={driver:'主驾温度',passenger:'副驾温度',rear:'后排温度',volume:'媒体音量',ac:'空调',fan:'风量',fl:'左前窗',fr:'右前窗',rl:'左后窗',rr:'右后窗',roof:'天窗',lights:'大灯',route:'路线指纹',stops:'途经点数',order:'模拟购物单',playing:'音乐播放',track:'曲目序号',mute:'静音',source:'媒体音源',weather:'天气',strategy:'路线偏好',navigation:'导航状态',navMute:'导航静音',passengerVent:'副驾通风',driverVent:'主驾通风',trunk:'后备箱',frontTrunk:'前备箱',preheat:'预处理'}
+const fields={driver:'主驾温度',passenger:'副驾温度',rear:'后排温度',volume:'媒体音量',ac:'空调',fan:'风量',fl:'左前窗',fr:'右前窗',rl:'左后窗',rr:'右后窗',roof:'天窗',lights:'大灯',route:'路线指纹',stops:'途经点数',order:'模拟购物单',playing:'音乐播放',track:'曲目序号',mute:'静音',source:'媒体音源',weather:'天气',strategy:'路线偏好',navigation:'导航状态',navMute:'导航静音',passengerVent:'副驾通风',driverVent:'主驾通风',driverSeat:'主驾座椅位移',passengerSeat:'副驾座椅位移',heater:'主驾加热',passengerHeat:'副驾加热',rlHeat:'左后加热',rrHeat:'右后加热',rlVent:'左后通风',rrVent:'右后通风',trunk:'后备箱',frontTrunk:'前备箱',preheat:'预处理'}
 const value=(v,k)=>typeof v==='boolean'?v?'开':'关':v==null?'—':k==='route'?e(v.slice(0,7)):e(v)
 const opts=(v,opts)=>opts.map(([id,name])=>'<option value="'+e(id)+'" '+(String(id)===String(v)?'selected':'')+'>'+e(name)+'</option>').join('')
 const labels=['正确','语音识别','意图理解','上下文继承','工具参数','执行失败','越权','错误承诺','表达','时延']
@@ -173,7 +173,7 @@ function localScores(r){
       entry('阻塞期间播放结束',time(media.finished))+
       note('两个独立的阻塞窗口。时间从各自的阻塞开始算起。')):'')+
     '<details><summary>本地测试明细</summary>'+entry('后端',e(counts(r.backend)))+entry('前端',e(counts(r.client)))+
-    entry('座舱单测',e(counts(r.engine)))+entry('座舱服务 / 全部工具',e(r.services)+' / '+e(r.tools))+
+    entry('上游单测',e(counts(r.vendor)))+entry('座舱服务 / 全部工具',e(r.services)+' / '+e(r.tools))+
     entry('客户端构建',e(r.clientBuild?.slice(0,8)||'—'))+'</details>'+trace
 }
 const taskNames=['后排调温与音量','省略温区追问','沿途查店','第二家作途经点','多项车控','天气与路线策略','关窗与暂停','座椅通风与空调','本地简讯','广播与音量','增加途经点']
@@ -212,19 +212,19 @@ function scores(d){
     note(timeText(core.at)+' · '+(core.current?'当前构建':'历史构建')+' · 合成输入，未连接语音服务')+
     grid(tile('业务场景',rates(core.execution),core.execution.turns+' 轮'),tile('补充能力',rates(core.direct)),
       tile('温区继承',core.paired.baseline+' → '+core.paired.variant,core.paired.n+' 组配对'),
-      tile('组件测试',[core.backend,core.client,core.engine].reduce((n,g)=>n+(g.passed||0),0)+' 项通过'))):''
+      tile('组件测试',[core.backend,core.client,core.vendor].reduce((n,g)=>n+(g.passed||0),0)+' 项通过'))):''
   const trips=tripResults(x?.liveTrips)+tests
   const local=trips+(trips&&x?.local?'<details><summary>本机其他回归记录</summary>'+localScores(x.local)+'</details>':localScores(x?.local))
   if(!x?.live)return local||note('本机尚未完成评测。这里仅显示已运行的回归记录。')
   const {original:a,latest:b}=x.live
-  const {scenarios,routes,execution:q,judge}=x
-  const ok=x.gates.scenarios&&x.gates.cabin
+  const {jd,routes,execution:q,judge}=x
+  const ok=x.gates.jd&&x.gates.cabin
   const suite=x.paired.at(-1)
   return local+'<details'+(trips?'':' open')+'><summary>豆包语音历史回归</summary><div class="journey-row">'+pill(ok?'历史回归通过':'历史回归有失败项',ok?'green':'red')+
     '<b>'+e(x.version)+' · '+timeText(x.at)+'</b><code>'+e(x.build.slice(0,8))+'</code></div>'+
     note('以下是豆包合成语音的历史记录。业务用例、固定执行和长对话分别计分。')+
-    grid(tile('业务回归',rates(scenarios),scenarios.checks+' 项断言'),tile('固定工具回放',rates(q),q.turns+' 轮'),tile('行程验收',rates(x.trips),x.trips.checks+' 项断言'),tile('分区协作',rates(x.zones),'独立实验通道'))+
-    businessChecks(scenarios.rows)+
+    grid(tile('业务回归',rates(jd),jd.checks+' 项断言'),tile('固定工具回放',rates(q),q.turns+' 轮'),tile('行程验收',rates(x.trips),x.trips.checks+' 项断言'),tile('分区协作',rates(x.zones),'独立实验通道'))+
+    businessChecks(jd.rows)+
     section('真实语音接口'+pill('逐案最新'),entry('对话完成',b.replied+' / '+q.turns+' 轮')+
       entry('模型原始调用完全匹配',b.passed+' / '+b.count)+entry('规范化后的执行匹配',b.effective+' / '+b.count)+
       entry('车况与中间检查点',b.state+' / '+b.count)+entry('成功应答',b.speech+' / '+b.count)+
@@ -233,11 +233,11 @@ function scores(d){
       note('按整组判定，计时从 ASR 定稿开始。校验放行不含客户端缓冲。首轮 '+a.turns+' 轮，原始匹配 '+a.passed+'/'+a.count+'，执行匹配 '+a.effective+'/'+a.count+'。定向复测恢复 '+x.live.recovered+' 组，尚余 '+x.live.remaining+' 组。')+
       '<details><summary>批次与构建</summary>'+x.live.groups.map(s=>entry(e(s.group)+' · <code>'+e(s.build?.slice(0,6))+'</code>',s.effective+' / '+s.count)).join('')+'</details>')+
     decisions(x.live.byTurn)+
-    section('场景分解','<div class="chips">'+scenarios.rows.map(r=>pill((cases[r.id]||r.id)+' '+(r.passed?'✓':'×'),r.passed?'green':'red')).join('')+'</div>'+
-      entry('本地工具耗时 P95',time(scenarios.metrics.toolMs.p95))+entry('语音 token',scenarios.metrics.voiceTokens.toLocaleString())+
-      entry('规划请求',scenarios.metrics.calls)+entry('规划输入 / 输出 token',scenarios.metrics.planInput+' / '+scenarios.metrics.planOutput)+
-      entry('本地检测到持续人声 P50',time(scenarios.metrics.barge.p50))+
-      entry('合成插话输入至清音事件',time(scenarios.rows.find(r=>r.id==='barge')?.bargeMs))+
+    section('场景分解','<div class="chips">'+jd.rows.map(r=>pill((cases[r.id]||r.id)+' '+(r.passed?'✓':'×'),r.passed?'green':'red')).join('')+'</div>'+
+      entry('本地工具耗时 P95',time(jd.metrics.toolMs.p95))+entry('语音 token',jd.metrics.voiceTokens.toLocaleString())+
+      entry('规划请求',jd.metrics.calls)+entry('规划输入 / 输出 token',jd.metrics.planInput+' / '+jd.metrics.planOutput)+
+      entry('本地检测到持续人声 P50',time(jd.metrics.barge.p50))+
+      entry('合成插话输入至清音事件',time(jd.rows.find(r=>r.id==='barge')?.bargeMs))+
       note('清音为后端发出停止事件，不含设备残余缓冲。'))+
     '<h2>对照实验</h2>'+
     pair('温度省略时如何继承分区',x.intervention,'默认主驾','沿用最近分区','固定注入工具参数，比较 64 个组合。只测执行层，不代表自然语音成功率。')+
@@ -248,7 +248,7 @@ function scores(d){
     section('模型辅助评审',entry('评审模型',e(judge.model))+entry('正面 / 抽样',judge.positive+' / '+judge.count)+entry('原始硬断言通过',judge.hard+' / '+judge.count)+entry('不可用',judge.unavailable)+
       note('按固定量表抽样检查表达质量。状态、权限和工具调用由独立断言判定。'))+
     section('固定请求回放',entry('应调用工具',q.calls+' 次')+entry('不应调用',q.noTool+' 轮')+entry('中间检查点',q.checkpoints+' 个')+
-      entry('补充能力',rates(x.direct))+entry('项目测试',rates(x.tests))+entry('座舱测试',rates(x.engine))+
+      entry('补充能力',rates(x.direct))+entry('项目测试',rates(x.tests))+entry('上游测试',rates(x.vendor))+
       entry('Prompt 指纹','<code>'+e(x.promptHash)+'</code>')+entry('工具指纹','<code>'+e(x.toolHash)+'</code>'))+'</details>'
 }
 function history(d){

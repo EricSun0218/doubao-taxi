@@ -2,7 +2,7 @@ import { readFileSync,writeFileSync,mkdirSync,existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { suiteIds } from './live-scenarios.mjs'
+import { suiteIds } from './live-jd.mjs'
 import { orders } from './game-live.mjs'
 import { zoneCases } from './zone-lab.mjs'
 import { replayCorpus,corpus,surfaces } from './corpus.mjs'
@@ -103,7 +103,7 @@ const zoneValid=(r,id)=>r.id===id&&!!r.output?.committed?.length&&(id!=='asr-ove
 async function assess() {
   mkdirSync(evidenceRoot,{recursive:true})
   const tests=suite(['test/*.test.mjs'])
-  const engine=suite(['engine/test/*.test.mjs'])
+  const vendor=suite(['vendor/qaa/server/test/*.test.mjs','vendor/qaa/examples/smart-cockpit/service/test/*.test.mjs'])
   const execution=await replayCorpus()
   const direct=await replayCorpus(surfaces)
   const context=await experiment()
@@ -115,13 +115,13 @@ async function assess() {
     const {rows,...stats}=await ablation(id,'short')
     paired.push(stats)
   }
-  return consolidate({tests,engine,execution,direct,mechanism,paired},false)
+  return consolidate({tests,vendor,execution,direct,mechanism,paired},false)
 }
 
 // Recompute only aggregate acceptance from the fixed files. An older result
 // is not new live traffic and does not certify the current voice provider.
-export function consolidate({tests,engine,execution,direct,mechanism,paired,build,at,voiceModel},archived){
-  const scenarios=checked(suiteIds,plan.scenarios,verified)
+export function consolidate({tests,vendor,execution,direct,mechanism,paired,build,at,voiceModel},archived){
+  const jd=checked(suiteIds,plan.jd,verified)
   const trips=checked(Object.keys(orders),plan.journeys,completed)
   const zones=checked([...zoneCases.map(c=>c[0]),'asr-overlap'],plan.zones,zoneValid)
   const judge=load(plan.judge,'judge')
@@ -131,14 +131,14 @@ export function consolidate({tests,engine,execution,direct,mechanism,paired,buil
   const live=measurements(plan.benchmark,plan.regression)
   const complete=x=>x.passed===x.count
   const gates={
-    scenarios:tests.ok&&complete(scenarios)&&complete(trips)&&mechanism.outcome.b.passes===64&&mechanism.outcome.losses===0&&
+    jd:tests.ok&&complete(jd)&&complete(trips)&&mechanism.outcome.b.passes===64&&mechanism.outcome.losses===0&&
       panel.count===10&&!panel.unavailable&&paired.length===plan.history.length&&paired.every(s=>!s.state.losses),
-    cabin:tests.ok&&engine.ok&&engine.count>=167&&execution.passed===96&&execution.turns===611&&execution.checkpoints===40&&
+    cabin:tests.ok&&vendor.ok&&vendor.count>=167&&execution.passed===96&&execution.turns===611&&execution.checkpoints===40&&
       direct.passed===46&&complete(zones)&&live.ok
   }
   const status=Object.values(gates).every(Boolean)?'passed':'pending'
-  const result={...stamp(),at:new Date().toISOString(),manifest:digest(plan),gates,status,tests,engine,
-    execution,direct,mechanism,paired,scenarios,trips,zones,panel,live}
+  const result={...stamp(),at:new Date().toISOString(),manifest:digest(plan),gates,status,tests,vendor,
+    execution,direct,mechanism,paired,jd,trips,zones,panel,live}
   result.history={archived:!!archived,at,build,voiceModel,source:'doubao'}
   if(archived){
     result.build=build
@@ -146,9 +146,9 @@ export function consolidate({tests,engine,execution,direct,mechanism,paired,buil
     delete result.ids
   }
   output(archived?'audit':'gate',result)
-  console.log(JSON.stringify({status,gates,tests,engine,replay:execution.passed,surface:direct.passed,
-    scenarios:scenarios.passed,trips:trips.passed,zones:zones.passed,judge:panel.count,
-    coverage:live.latest.count,unresolved:live.unresolved.length,failed:[...scenarios.rows,...trips.rows,...zones.rows].filter(r=>!r.passed).map(r=>r.id)}))
+  console.log(JSON.stringify({status,gates,tests,vendor,replay:execution.passed,surface:direct.passed,
+    jd:jd.passed,trips:trips.passed,zones:zones.passed,judge:panel.count,
+    coverage:live.latest.count,unresolved:live.unresolved.length,failed:[...jd.rows,...trips.rows,...zones.rows].filter(r=>!r.passed).map(r=>r.id)}))
   return result
 }
 if(import.meta.main){

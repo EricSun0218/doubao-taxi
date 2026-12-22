@@ -1,6 +1,6 @@
 # doubao-taxi · 青湾出租车
 
-一趟自动驾驶的出租车行程，终点为青湾站。三位乘客一起上车，镜头只展示副驾。玩家扮演司机，通过语音回应依次出现的 11 张文字需求卡。系统根据本轮工具回执和车况判定，完成全部需求后车辆继续巡航。游戏与真实车辆、真实订单和支付系统隔离。
+一趟自动驾驶的出租车行程，终点为青湾站。三位乘客同行，上车镜头跟随副驾。玩家扮演司机，可以和豆包聊天，也可以用语音回应依次出现的 11 张乘客需求卡。系统根据本轮工具回执和车况判定，完成全部需求后车辆继续巡航。游戏与真实车辆、真实订单和支付系统隔离。
 
 ## 本机运行
 
@@ -19,6 +19,17 @@ npm run build --prefix web
 
 语音与工具执行可以并行。豆包通过 WebSocket 直连实时语音服务。Codex 的 WebRTC 媒体进程只处理 PCM 和会话事件。沿途筛选和资讯整理使用 DeepSeek。请使用虚构信息，勿输入个人资料。
 
+## 这趟车怎么玩
+
+点击「开启语音出发」并允许麦克风，连接好就能在乘客上车时说话。等乘客坐好且语音连接收到第一帧音频，车才出发。车开起来后，左上角每次出现一张需求卡。用自己的话转述即可，车窗需求指副驾那扇。
+
+- **随时接话**　可以补充、改口、打断，或请助手先听你讲完。中间调一次空调，再问「刚才聊到哪儿了」，仍然能接回这趟车上的话题。
+- **聊天记录**　点麦克风旁的对话图标查看本趟记录。关闭面板后驾驶画面不留聊天文字。内容仅保留在当前页面内存中，刷新或换趟即清空。
+- **性格**　在设置里切换轻松幽默、温和耐心、好奇健谈或简洁干练。默认轻松幽默，也可以直接说希望接下来怎么聊。
+- **主动聊天**　可以选择定时、事件、两者同时启用或关闭。车辆行驶且开麦时，聊到有后续的话题，助手会等约 11 至 16 秒再接一句。长时间安静时，约 40 秒后也可能主动开场。经过沿途地点、切换曲目或收到新邮件时，助手会等一个合适的空当。司机正说话、使用面板、处理任务或等待确认时先不打扰。主动开场后没人接话就停，两次主动发言至少间隔 75 秒。
+- **座舱**　拖动画面转头、抬头或低头，双击回正。主副驾座椅能前移、后移和复位，乘员会跟着移动。默认每次移动 2 厘米，也能指定距离。主驾可往前 8 厘米、往后 10 厘米，副驾可往前 8 厘米、往后 3 厘米。四张座椅上的暖色热浪和蓝色气流分别表示加热与通风，条数对应档位。车窗开度直接看玻璃边缘。
+- **游戏邮箱**　进入本趟约 20 秒后会收到青湾出行 HR 的来信。点信封查看、编辑回信并附上游戏内的司机简历，发出后可在「已发送」中查看。也能让助手念信和准备回信，语音投递需在下一轮明确确认。邮件独立于乘客需求，不连接真实邮箱、不读取本机文件。
+
 ## 代码入口
 
 | 入口 | 用途 |
@@ -26,13 +37,16 @@ npm run build --prefix web
 | `backend/src/server.mjs` | 本地服务、连接与行程生命周期 |
 | `backend/src/codex-live.mjs`、`voice-timeline.mjs`、`voice-context.mjs` | 对话轮次、委托归属与音频回复 |
 | `backend/src/realtime.mjs`、`doubao.mjs` | 语音插件、播放与中断、手动服务切换 |
-| `backend/engine/` | 座舱状态、车辆控制、导航、语音事件、司机数据和后台队列 |
-| `backend/bench/` | 合成场景、长对话脚本、直接操作与评分规则 |
+| `backend/vendor/qaa/` | 第三方座舱服务、语音协议与配套测试 |
+| `backend/scripts/corpus.mjs` | 读取固定用例、执行工具回放和状态检查 |
+| `backend/src/companion.mjs`、`dialogue.mjs` | 话轮衔接、定时与事件触发、主动聊天节奏 |
+| `backend/src/mailbox.mjs`、`seats.mjs` | 模拟收发邮件、座椅行程与限位 |
 | `backend/src/ride.mjs` | DSH 执行、车况、权限与回执 |
 | `backend/src/assistant-tools.mjs` | 提醒与定时任务、清单、记忆与操作摘要、手册与本地资讯 |
 | `backend/src/planning.mjs` | 并行后台任务、证据核验和取消 |
 | `backend/lab/` | 配对实验、盲评与回归 |
 | `web/src/workbench.mjs`、`study.mjs` | 实验管理、人工标注、回放与版本发布 |
+| `web/src/conversation.mjs`、`comfort.mjs`、`instruments.mjs` | 聊天记录、车内动画与仪表 |
 | `web/live/` | WebRTC 音频桥接 |
 | `web/public/ride-worker.js`、`capture.js`、`playout.js` | 本机 WebSocket、采集和流式播放 |
 | `美术/` | 模型、路线和场景源码 |
@@ -41,18 +55,25 @@ npm run build --prefix web
 
 ```powershell
 npm test --prefix backend
-npm run test:engine --prefix backend
 npm test --prefix web
 npm run verify:runtime --prefix backend
 ```
 
 `verify:runtime` 会构建前端，运行组件测试、合成媒体测试、固定场景和温区实验。它不访问在线语音，不启动浏览器，也不覆盖浏览器验收结果。完整本地验收另由 `npm run verify:local --prefix backend` 执行，含 Chrome 交互检查。浏览器使用合成音频和本地事件，测试进程无需在线语音或规划凭据。该命令将结果写入本机，保留既有实验。历史录音、模型输出、人工标注和账户配置都不随仓库分发。游戏仅供本机使用。
 
+用本地合成麦克风和模拟语音服务检查上车时开麦、主动接话、聊天记录、模拟邮箱、座椅、车窗、天窗、方向盘和不同屏幕尺寸。运行前先构建前端。
+
+```powershell
+npm run build --prefix web
+node web/test/experience.mjs
+```
+
 ## 素材
 
 `美术/模型/` 中的 GLB 文件可直接导入支持 glTF 的工具。安装前端依赖后，可在项目根目录运行以下命令，生成可离线打开的 `美术/预览/看模型.html`。
 
 ```powershell
+New-Item -ItemType Directory -Force -Path 美术/预览 | Out-Null
 Push-Location web
 node ../美术/源文件/ThreeJS/build.mjs
 Pop-Location
@@ -97,4 +118,4 @@ node backend/scripts/iterate.mjs $env:TAXI_STUDY_ID
 
 本项目的自有代码和自有素材均使用 [MIT 许可证](LICENSE)。可单独复用代码、模型、场景、界面图像或音乐等自有内容，分发时请保留版权声明和许可文本。
 
-第三方依赖遵循各自的许可证。运行前端构建后可在本机服务的 `/credits` 查看随客户端提供的许可声明。在线服务需要使用者自行配置账号及访问权限。
+第三方座舱组件 `backend/vendor/qaa/` 和 `backend/src/world.mjs` 标注的地图与天气数据适用 [Apache-2.0](backend/vendor/qaa/LICENSE)。归属和依赖信息见 [NOTICE](backend/vendor/qaa/NOTICE) 与 [第三方声明](backend/vendor/qaa/THIRD_PARTY_NOTICES.md)。其他依赖遵循各自的许可证。构建后可在本机服务的 `/credits` 查看许可声明。在线服务需自行配置账号和访问权限。

@@ -1,9 +1,11 @@
-import {menu} from '../engine/menu.mjs'
+import {FLASHBUY_CATALOG as menu} from '../vendor/qaa/examples/smart-cockpit/service/tools/flashbuy/catalog.mjs'
+
 const clean=s=>String(s||'').replace(/\s+/g,'').replaceAll('清乳','轻乳')
 const aliases={奶茶:'茶',咖啡:'拿铁'}
 const match=(name,q)=>name.includes(Object.hasOwn(aliases,q)?aliases[q]:q)
 
-// A lookup must identify one product before it can change the cart.
+// Lookup cannot add a product. In particular, the reference service's
+// first-item fallback is inappropriate for an unknown spoken product.
 export function selectProduct(args,utterance,available){
   const query=clean(args.query),spoken=clean(utterance)
   const mentioned=menu.filter(p=>spoken.includes(p.name))

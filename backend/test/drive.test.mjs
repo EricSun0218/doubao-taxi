@@ -42,13 +42,13 @@ test('The same ride cruises between requests. Taps and unrelated questions do no
   await r.command('查一下车况',[['vehicle_state_query',{part:'temperature'}]])
   assert.equal(s.index,4)
   assert.equal(s.snapshot().checks.filter(c=>c.ok).length,0)
-  await r.command('后排窗通风，大灯打开',[
-    ['vehicle_window_control',{action:'vent',window:'rear'}],['vehicle_light_control',{action:'open'}]])
+  await r.command('副驾车窗通风，大灯打开',[
+    ['vehicle_window_control',{action:'vent',window:'windowFR'}],['vehicle_light_control',{action:'open'}]])
   assert.equal(s.index,4)
   await r.command('音量6，主驾22度',[vol(6),temp(22)])
   assert.equal(s.index,5)
   await r.command('青湾镇天气，切换不走高速',[['weather'],['navigation_set_route_strategy',{strategy:5}]])
-  await r.command('关闭后排车窗，暂停音乐',[['vehicle_window_control',{action:'close',window:'rear'}],['music_pause']])
+  await r.command('关闭副驾车窗，暂停音乐',[['vehicle_window_control',{action:'close',window:'windowFR'}],['music_pause']])
   assert.equal(s.index,7)
   assert.equal(s.card.key,'seat')
   const before=s.drive.odometer
@@ -132,9 +132,9 @@ for(const variant of [0,1])test('One pickup and one destination across eleven re
     [temp(24,'rear'),['music_volume_control',{action:'decrease',delta:2}]],
     [['vehicle_temperature_control',{action:'decrease',delta:1}]],
     [['plan_trip']], [['choose_stop',{index:2}]],
-    [['vehicle_window_control',{action:'vent',window:'rear'}],['vehicle_light_control',{action:'open'}],vol(6),temp(22)],
+    [['vehicle_window_control',{action:'vent',window:'windowFR'}],['vehicle_light_control',{action:'open'}],vol(6),temp(22)],
     [['weather'],['navigation_set_route_strategy',{strategy:5}]],
-    [['vehicle_window_control',{action:'close',window:'rear'}],['music_pause']],
+    [['vehicle_window_control',{action:'close',window:'windowFR'}],['music_pause']],
     [['vehicle_comfort_control',{action:'open',seat:'passenger',target:'seat_cooler'}],temp(23,'rear')],
     [['plan_trip']],[['music_source_control',{source:'radio'}],vol(4)],
     [['navigation_add_waypoint',{waypoint:'风车广场',insertPosition:'before_destination'}]]

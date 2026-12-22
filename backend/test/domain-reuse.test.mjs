@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {open,invoke} from './support.mjs'
 import {definitions,cancelPlanRequested} from '../src/contracts.mjs'
-import {Cabin} from '../engine/cabin.mjs'
+import {CockpitService} from '../vendor/qaa/examples/smart-cockpit/service/cockpit-service.mjs'
 
 test('Keep and cancel instructions are distinct for foreground references to a background lookup',()=>{
   for(const text of ['别取消查店','先不要取消','不要停止查询','先不用取消查找'])assert.equal(cancelPlanRequested(text),false,text)
@@ -19,7 +19,7 @@ test('Gateway zone instructions and skill names match the callable game tools',(
 
 test('DSH forwards native charge schedules, rear trunk and fractional volume settings',async t=>{
   const r=await open(t)
-  const native=new Cabin({customSkills:{list:async()=>[]}})
+  const native=new CockpitService({customSkills:{list:async()=>[]}})
   for(const [name,args,text] of [
     ['vehicle_charging_control',{action:'add_schedule',schedule:{id:'test',enabled:false}},'添加未启用的充电计划'],
     ['vehicle_charging_control',{action:'set_scheduled',schedule:{id:'next',time:'18:00'}},'安排六点充电'],

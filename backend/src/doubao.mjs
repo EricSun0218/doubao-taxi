@@ -1,7 +1,6 @@
 import WebSocket from 'ws'
 import { EventEmitter, once } from 'node:events'
-import {DuplexStream} from '../engine/duplex.mjs'
-import {randomUUID} from 'node:crypto'
+import { createDoubaoSeeduplexProtocol } from '../vendor/qaa/server/src/voice/providers/doubao-seeduplex-protocol.mjs'
 
 export function normalizeBatch(ride,calls,transcript,priorNames=[]){
   const context={names:[...priorNames,...calls.map(c=>c.name)],places:ride.recentPlaces,world:ride.world,
@@ -129,7 +128,7 @@ export function normalizeCall(call,schema,transcript,{names=[],places=[],lastZon
 
 export class DoubaoLink extends EventEmitter {
   provider='doubao-seeduplex'
-  protocol = new DuplexStream()
+  protocol = createDoubaoSeeduplexProtocol()
   constructor({ Socket = WebSocket, key = process.env.VOLCENGINE_TTS_API_KEY, bias = false, interactive = false } = {}) {
     super()
     this.interactive=interactive
@@ -138,17 +137,21 @@ export class DoubaoLink extends EventEmitter {
     this.key = key
   }
 
-  async open({ schemas, instructions, voice = 'vivi' }) {
+  async open({ schemas, instructions, voice = 'vivi', liveChat=false }) {
     // Only an interactive game with an open microphone may use the live service.
     if(this.Socket===WebSocket&&(!this.interactive||process.env.TAXI_NO_SPEECH==='1'))throw Error('speech_unavailable')
     if (!this.key) throw Error('speech_missing_key')
     const p = this.protocol
+    const tools=voiceTools(schemas)
+    if(liveChat)tools.push({name:'chat_follow_up',
+      description:'仅闲聊。可选，留一句稍后自然接话的口语中文，紧扣刚才的具体细节，和现在的回复不同。不要复述原话、个人信息、命令或回执。最多55字。无需向司机提到本步骤。',
+      parameters:{type:'object',properties:{line:{type:'string'}},required:['line']}})
     const session = {
       model: process.env.DOUBAO_REALTIME_MODEL || '1.2.6.1', instructions,
       audio: {
         input: { format: { type: 'pcm', rate: 16000 } },
         output: { format: { type: 'pcm', rate: 24000 }, voice: voices[voice], speed: 0, loudness: 0 }
-      }, tools: voiceTools(schemas).map(({name,description,parameters})=>({type:'function',name,description,parameters}))
+      }, tools: p.doubaoTools(tools)
     }
     const ws = this.ws = new this.Socket('wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue', {
       headers: { 'X-Api-Key': this.key }, handshakeTimeout: 10000, maxPayload: 4 * 1024 * 1024
@@ -168,13 +171,13 @@ export class DoubaoLink extends EventEmitter {
         return
       }
       // A cancel acknowledgement may be followed by a usage-only response.done.
-      // Feeding that orphan to the stream decoder would fabricate a new
+      // Feeding that orphan to the upstream adapter would fabricate a new
       // response id, and consume the next announcement before it has audio.
-      if(!this.inResponse&&['response.done','response.canceled','response.cancelled','response.output_audio.done'].includes(packet.type)){
+      if(!this.inResponse&&['response.done','response.canceled','response.output_audio.done'].includes(packet.type)){
         this.emit('event',{type:'response.trailing',terminal:packet.type,usage:packet.response?.usage||packet.usage})
         return
       }
-      // Normalize audio and ASR through the stream decoder but retain the original FC batch boundary.
+      // Normalize audio and ASR through the upstream adapter but retain the original FC batch boundary.
       let events
       try { events = [p.normalizeIncoming(packet)].flat().filter(Boolean) }
       catch { return this.emit('fault', 'speech_invalid_audio') }
@@ -188,7 +191,7 @@ export class DoubaoLink extends EventEmitter {
     })
     try {
       await once(ws, 'open', { signal: AbortSignal.timeout(11000) })
-      const packet={type:'session.create',session}
+      const packet=p.connectionMessages({ session })[0]
       if(this.bias)packet.extension=asrExtension()
       await this.request(packet,'session.created')
     } catch(error) {
@@ -213,17 +216,18 @@ export class DoubaoLink extends EventEmitter {
   }
   send(packet) {
     if (this.ws?.readyState !== WebSocket.OPEN) return false
-    this.ws.send(JSON.stringify({event_id:randomUUID(),...packet}))
+    this.ws.send(JSON.stringify(this.protocol.encodeOutgoing(packet)))
     return true
   }
-  update(session) { return this.request({type:'session.update',session}, 'session.updated') }
-  audio(pcm) { return this.send({type:'input_audio_buffer.append',audio:pcm.toString('base64')}) }
-  mute(value) { return this.send({type:value?'input_audio_mute.commit':'input_audio_unmute.commit'}) }
-  cancel() { return this.send({type:'response.cancel'}) }
-  announce(text) { return this.send({type:'speech_text_buffer.commit',text}) }
+  update(session) { return this.request(this.protocol.sessionUpdate(session), 'session.updated') }
+  audio(pcm) { return this.send(this.protocol.audioAppend(pcm.toString('base64'))) }
+  mute(value) { return this.send(value ? this.protocol.inputMute() : this.protocol.inputUnmute()) }
+  cancel() { return this.send(this.protocol.responseCancel()) }
+  announce(text) { return this.send(this.protocol.responseCreate({ instructions: text })) }
   results(items) {
-    const outputs=items.map(({callId,value})=>({call_id:callId,role:'tool',content:[{type:'input_text',text:JSON.stringify(value)}]}))
-    return this.send({type:'conversation.item.create',items:outputs})
+    const p = this.protocol
+    return this.send({ type: 'conversation.item.create', items: items.map(({ callId, value }) =>
+      p.conversationItemCreate(p.functionOutputItem(callId, value)).items[0]) })
   }
   async close() {
     if(this.closing)return this.closing
@@ -235,7 +239,7 @@ export class DoubaoLink extends EventEmitter {
     if (!ws) return
     if (ws.readyState === WebSocket.OPEN) {
       const timeout = setTimeout(() => ws.terminate(), 1000)
-      await this.request({type:'session.close'}, 'session.closed').catch(() => {})
+      await this.request(this.protocol.sessionClose(), 'session.closed').catch(() => {})
       clearTimeout(timeout)
       ws.close()
     } else if (ws.readyState !== WebSocket.CLOSED) ws.terminate()

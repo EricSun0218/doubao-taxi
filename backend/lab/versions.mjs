@@ -26,9 +26,12 @@ const execution=code(['../package-lock.json',
   ...['grounding','ride','contracts','harness','doubao','trace','deepseek','assistant-tools','basket',
     'music','numbers','planning','profile','town','trip-reference','trip-scheduler','world','zones']
     .map(name=>'../src/'+name+'.mjs'),
-  ...runtimeFiles('../engine/')])
+  ...runtimeFiles('../vendor/qaa/examples/smart-cockpit/service/'),
+  ...runtimeFiles('../vendor/qaa/examples/smart-cockpit/gateway/'),
+  ...runtimeFiles('../vendor/qaa/examples/smart-cockpit/client/src/projections/'),
+  ...runtimeFiles('../vendor/qaa/server/src/').filter(path=>!path.includes('/voice/'))])
 const scoring=code(['./trial.mjs','./bench.mjs','./contrasts.mjs','../scripts/judge.mjs',
-  '../bench/score.mjs'])
+  '../vendor/qaa/examples/smart-cockpit/bench/evaluator/score.mjs'])
 export function textVersion({version,ids,agent}){
   const policy=textPolicy(version)
   const cases=textCases(policy).filter(c=>ids.includes(c.id))

@@ -30,7 +30,7 @@ function localReport(r){
   const sampleKeys=['id','version','build','clientBuild','at','ok','hold','start','sample','receipt','fromSpeech']
   return {current:matches(r)&&r.version===running.version&&r.toolHash===running.toolHash&&r.promptHash===running.promptHash,
     ...select(r,['id','at','version','build','clientBuild','ok','tools','services']),
-    backend:count(r.backend),client:count(r.client),engine:count(r.engine),
+    backend:count(r.backend),client:count(r.client),vendor:count(r.vendor),
     execution:select(r.execution,['count','passed','turns','calls','noTool','checkpoints']),
     direct:count(r.direct),paired:select(r.paired,['n','baseline','variant','wins','losses']),
     media:select(r.media,['ok','sent','during','blockMs','rendered','finished','playoutBlockMs','muted']),
@@ -50,17 +50,17 @@ export function evidenceReport(root=join(privateRoot,'..','evidence')){
   const local=localReport(read('local-check'))
   const runtime=localReport(read('runtime-check'))
   const liveTrips=voiceHistory(root,stamp().build)
-  if(!g?.scenarios?.rows||!g.live?.groupSummary)return local||runtime||liveTrips.length?{local,liveTrips,runtime}:null
+  if(!g?.jd?.rows||!g.live?.groupSummary)return local||runtime||liveTrips.length?{local,liveTrips,runtime}:null
   const speech=read('speech-terms')?.result
   const route=read('route-phase')
   const terms=read('route-preconditions')
   return {
     local,liveTrips,runtime,...select(g,['at','status','gates','version','build','promptHash','toolHash','voiceModel','model']),
-    tests:count(g.tests),engine:count(g.engine),
+    tests:count(g.tests),vendor:count(g.vendor),
     execution:select(g.execution,['cases','passed','turns','noTool','calls','checkpoints','dispatchMs']),
     direct:select(g.direct,['cases','passed']),trips:count(g.trips),zones:count(g.zones),
-    scenarios:{...count(g.scenarios),rows:g.scenarios.rows.map(row=>select(row,['id','passed','checks','bargeMs'])),
-      metrics:select(g.scenarios.metrics,['firstAudio','firstText','ready','toolMs','calls','voiceTokens','planInput','planOutput','barge'])},
+    jd:{...count(g.jd),rows:g.jd.rows.map(row=>select(row,['id','passed','checks','bargeMs'])),
+      metrics:select(g.jd.metrics,['firstAudio','firstText','ready','toolMs','calls','voiceTokens','planInput','planOutput','barge'])},
     intervention:pair(g.mechanism.outcome),
     routes:route?.outcome?{candidate:pair(terms?.outcome),outcome:pair(route.outcome),
       latency:select(route.latency,['v6','v8']),clarify:pair(route.perCondition?.clarify)}:null,

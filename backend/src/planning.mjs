@@ -1,5 +1,7 @@
-import {WorkQueue} from '../engine/queue.mjs'
 import { randomUUID } from 'node:crypto'
+import { TaskManager } from '../vendor/qaa/server/src/task/task-manager.mjs'
+import { TaskOperations } from '../vendor/qaa/server/src/orchestration/task-operations.mjs'
+import { BackendWorkRuntime } from '../vendor/qaa/server/src/backend/backend-work-runtime.mjs'
 import { registerTools } from './harness.mjs'
 import {categoryOf,foodTags,matchesFood} from './world.mjs'
 import {researchBulletins} from './trip-reference.mjs'
@@ -150,6 +152,13 @@ function summarize(goal,items) {
 class PlanningPort {
   runs=new Map()
   constructor(owner) { this.owner=owner }
+  describe(){return {name:'dsh',capabilities:{workUpdates:true,authorization:false,input:false}}}
+  start(){return this.health()}
+  health(){return {ready:!this.owner.closed}}
+  subscribe(fn){return this.owner.manager.subscribe(fn)}
+  status(id){return this.owner.status(id)}
+  respondAuthorization(){throw Error('read_only')}
+  respondInput(){throw Error('unsupported_input')}
   async submit(work,{signal}) {
     signal.throwIfAborted()
     const {id}=work
@@ -224,8 +233,9 @@ export class Plans {
   constructor({ world, minutes, run, report, notify, timeout=42000, parallel=2, sessionId=randomUUID() }) {
     Object.assign(this,{world,minutes,run,report,notify,timeout})
     this.ctx={ownerId:sessionId,sessionId}
+    this.manager=new TaskManager({maxConcurrent:parallel,maxConcurrentPerOwner:parallel,maxTerminalTasksPerOwner:24})
     this.port=new PlanningPort(this)
-    this.manager=new WorkQueue(this.port,parallel)
+    this.ops=new TaskOperations({taskManager:this.manager,backendRuntime:new BackendWorkRuntime({backend:this.port})})
     this.unsub=this.manager.subscribe(({type,task})=>{
       const entry=this.goals.get(task.id)
       if(this.closed || !entry) return
@@ -246,10 +256,10 @@ export class Plans {
     })
   }
   submit(goal,turnId,scheduledId) {
-    // A due task is already queued by the trip clock. Bind its goal
+    // A due task is already queued by ReminderScheduler. Bind its goal
     // before the queue drains so the original ID remains authoritative.
-    const task=scheduledId?this.manager.get(scheduledId,this.ctx):
-      this.manager.submit({objective:JSON.stringify(goal),submissionKey:turnId+'-'+goal.kind},{...this.ctx,turnId})
+    const task=scheduledId?this.ops.get(scheduledId,this.ctx):
+      this.ops.submit({objective:JSON.stringify(goal),submissionKey:turnId+'-'+goal.kind},{...this.ctx,turnId})
     if(scheduledId&&(task?.kind!=='scheduled_task'||task.status!=='queued'))throw Error('unknown_schedule')
     if(!task.reused) {
       this.goals.set(task.id,{rev:1,goal})
@@ -264,13 +274,13 @@ export class Plans {
     const next={rev:prev.rev+1,goal}
     this.goals.set(id,next)
     try {
-      this.manager.update({taskId:id,instruction:JSON.stringify(goal)},this.ctx)
+      this.ops.update({taskId:id,instruction:JSON.stringify(goal)},this.ctx)
       this.report('task.updated',{id,rev:next.rev,goal})
       this.latest=id
     } catch(error) {this.goals.set(id,prev);throw error}
   }
   status(id=this.latest) {
-    const task=id && this.manager.get(id,this.ctx), entry=this.goals.get(id)
+    const task=id && this.ops.get(id,this.ctx), entry=this.goals.get(id)
     if(!task || !entry) return null
     return {id,rev:entry.rev,status:entry.cancelled?'cancelled':task.status,kind:entry.goal.kind,
       content:entry.cancelled?null:entry.content,items:entry.cancelled?[]:entry.items||[]}
@@ -280,7 +290,7 @@ export class Plans {
     if(!entry || entry.cancelled) return false
     entry.cancelled=true
     entry.rev++
-    await this.manager.cancel(id,this.ctx)
+    await this.ops.cancel(id,this.ctx)
     this.report('task.revoked',{id,rev:entry.rev})
     return true
   }
@@ -298,7 +308,7 @@ export class Plans {
   async close(){
     this.closed=true
     this.unsub()
-    await Promise.all(this.manager.list(this.ctx,{active:true}).map(t=>this.cancel(t.id)))
+    await Promise.all(this.ops.list(this.ctx,{active:true}).map(t=>this.cancel(t.id)))
     await this.port.close()
     await Promise.allSettled([...this.active])
   }
