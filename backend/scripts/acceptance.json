@@ -1,0 +1,9 @@
+{
+  "scenarios": ["scenarios-v8", "scenarios-v8-consent", "scenarios-v8-final", "scenarios-release"],
+  "journeys": ["game-v8", "game-release"],
+  "zones": ["zones-v8", "zones-release", "zones-echo"],
+  "benchmark": ["short-release", "long-release"],
+  "regression": ["probe-release-weekend", "probe-release-airport"],
+  "judge": "short-release",
+  "history": ["real-v2", "short-v3", "short-v4", "short-v8"]
+}

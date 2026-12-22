@@ -1,0 +1,657 @@
+{
+  "unit": "m",
+  "up": "+Y",
+  "forward": "-Z",
+  "rotationDegrees": "YXZ",
+  "aspect": 1.7777777777777777,
+  "cameras": [
+    {
+      "name": "主驾",
+      "position": [
+        1.84,
+        1.307,
+        0
+      ],
+      "rotation": [
+        -10.3,
+        -0.6,
+        0
+      ],
+      "fov": 63,
+      "near": 0.05,
+      "far": 1800
+    },
+    {
+      "name": "左舵视角",
+      "position": [
+        1.449,
+        1.307,
+        0.12
+      ],
+      "rotation": [
+        -12.4,
+        -13.5,
+        0
+      ],
+      "fov": 58,
+      "near": 0.05,
+      "far": 1800
+    },
+    {
+      "name": "低头",
+      "position": [
+        1.424,
+        1.307,
+        0.012
+      ],
+      "rotation": [
+        -58,
+        0,
+        0
+      ],
+      "fov": 45,
+      "near": 0.05,
+      "far": 1800
+    },
+    {
+      "name": "全镇",
+      "position": [
+        48,
+        506,
+        304
+      ],
+      "rotation": [
+        -60.5,
+        0,
+        0
+      ],
+      "fov": 51,
+      "near": 4,
+      "far": 1800
+    }
+  ],
+  "objects": [
+    {
+      "file": "Cockpit.glb",
+      "position": [
+        1.85,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Town.glb",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Aunt.glb",
+      "position": [
+        4.744,
+        0.135,
+        -7.39
+      ],
+      "rotation": [
+        0,
+        -24,
+        0
+      ]
+    },
+    {
+      "file": "Traveler.glb",
+      "position": [
+        5.905,
+        0.135,
+        -7.02
+      ],
+      "rotation": [
+        0,
+        -32,
+        0
+      ]
+    },
+    {
+      "file": "Office.glb",
+      "position": [
+        -4.71,
+        0.135,
+        -23.62
+      ],
+      "rotation": [
+        0,
+        32,
+        0
+      ]
+    },
+    {
+      "file": "Sedan.glb",
+      "position": [
+        1.9,
+        0,
+        -17
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Crossover.glb",
+      "position": [
+        -1.86,
+        0,
+        -25
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    },
+    {
+      "file": "Compact.glb",
+      "position": [
+        -2,
+        0,
+        -47
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    },
+    {
+      "file": "Van.glb",
+      "position": [
+        1.81,
+        0,
+        -58
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Player.glb",
+      "parentFile": "Cockpit.glb",
+      "parentNode": "Seat_Driver",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "lighting": {
+    "hemisphere": {
+      "sky": "#fff8ff",
+      "ground": "#ffedec",
+      "intensity": 1.85
+    },
+    "sun": {
+      "offset": [
+        -14,
+        17,
+        -9
+      ],
+      "target": [
+        1,
+        0,
+        -8
+      ],
+      "color": "#ffe2b9",
+      "intensity": 2.84
+    },
+    "fill": {
+      "offset": [
+        5,
+        8,
+        11
+      ],
+      "color": "#ffefcb",
+      "intensity": 1.84
+    },
+    "fogExp2": {
+      "color": "#d9dffa",
+      "density": 0.018
+    }
+  },
+  "screens": [
+    {
+      "mesh": "Screen_Map",
+      "size": [
+        1024,
+        576
+      ]
+    },
+    {
+      "mesh": "Screen_Assistant",
+      "size": [
+        384,
+        384
+      ]
+    },
+    {
+      "mesh": "Screen_Horizon",
+      "size": [
+        3072,
+        144
+      ]
+    }
+  ],
+  "navigation": "../导航/navigation.json",
+  "streetCars": [
+    {
+      "file": "Compact.glb",
+      "position": [
+        170,
+        0,
+        18.15
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ]
+    },
+    {
+      "file": "Van.glb",
+      "position": [
+        192,
+        0,
+        21.85
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    {
+      "file": "Crossover.glb",
+      "position": [
+        214.15,
+        0,
+        -34
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    },
+    {
+      "file": "Sedan.glb",
+      "position": [
+        217.85,
+        0,
+        -94
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Compact.glb",
+      "position": [
+        188,
+        0,
+        -121.85
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ]
+    },
+    {
+      "file": "Van.glb",
+      "position": [
+        80,
+        0,
+        -118.15
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    {
+      "file": "Crossover.glb",
+      "position": [
+        -174,
+        0,
+        -121.85
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ]
+    },
+    {
+      "file": "Sedan.glb",
+      "position": [
+        -64,
+        0,
+        -118.15
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    {
+      "file": "Compact.glb",
+      "position": [
+        -106.15,
+        0,
+        -79
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Van.glb",
+      "position": [
+        -109.85,
+        0,
+        77
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    },
+    {
+      "file": "Crossover.glb",
+      "position": [
+        -39,
+        0,
+        18.15
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ]
+    },
+    {
+      "file": "Sedan.glb",
+      "position": [
+        28,
+        0,
+        21.85
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    {
+      "file": "Compact.glb",
+      "position": [
+        -225.85,
+        0,
+        -86
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    },
+    {
+      "file": "Van.glb",
+      "position": [
+        -222.15,
+        0,
+        11
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Crossover.glb",
+      "position": [
+        -139,
+        0,
+        123.85
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    {
+      "file": "Sedan.glb",
+      "position": [
+        62,
+        0,
+        120.15
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ]
+    },
+    {
+      "file": "Compact.glb",
+      "position": [
+        101.85,
+        0,
+        154
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Van.glb",
+      "position": [
+        98.15,
+        0,
+        69
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    },
+    {
+      "file": "Crossover.glb",
+      "position": [
+        101.85,
+        0,
+        -86
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Sedan.glb",
+      "position": [
+        143,
+        0,
+        225.85
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    {
+      "file": "Compact.glb",
+      "position": [
+        69,
+        0,
+        222.15
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ]
+    },
+    {
+      "file": "Van.glb",
+      "position": [
+        -82,
+        0,
+        225.85
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    {
+      "file": "Crossover.glb",
+      "position": [
+        248,
+        0,
+        123.85
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    {
+      "file": "Sedan.glb",
+      "position": [
+        321.85,
+        0,
+        -63
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Compact.glb",
+      "position": [
+        318.15,
+        0,
+        81
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    },
+    {
+      "file": "Van.glb",
+      "position": [
+        -1.85,
+        0,
+        -163
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    },
+    {
+      "file": "Crossover.glb",
+      "position": [
+        1.85,
+        0,
+        164
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "file": "Sedan.glb",
+      "position": [
+        -1.85,
+        0,
+        90
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    },
+    {
+      "file": "Compact.glb",
+      "position": [
+        -69,
+        0,
+        -220.15
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    {
+      "file": "Van.glb",
+      "position": [
+        270,
+        0,
+        -223.85
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ]
+    }
+  ]
+}

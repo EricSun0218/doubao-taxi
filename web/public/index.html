@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#20263b">
+  <title>青湾出租车</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/taxi.css">
+  <script type="module" src="/taxi.js"></script>
+</head>
+<body>
+  <main id="game" aria-label="青湾出租车">
+    <canvas id="world" aria-label="自动驾驶主视角。拖动转头，点中控屏打开地图。"></canvas>
+    <section id="passenger" hidden class="ticket" aria-label="乘客要求" aria-live="polite"></section>
+    <button id="route" data-action="map" aria-label="查看本次行程"></button>
+    <nav id="actions" aria-label="座舱菜单"></nav>
+    <button id="reset" data-action="center" hidden>回正视角</button>
+    <div id="notices" aria-live="polite"></div>
+    <div id="voice" aria-label="语音控制">
+      <section id="transcript" hidden aria-live="polite"></section>
+      <section id="soundbar"></section>
+    </div>
+  </main>
+  <div id="toast" hidden role="status"></div>
+  <div id="shade" hidden></div>
+  <aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="title" hidden>
+    <header><h1 id="title"></h1><button class="bare" data-action="close" aria-label="关闭" id="close"></button></header>
+    <nav id="tabs" hidden></nav>
+    <div id="panel"></div>
+  </aside>
+  <div id="loading" role="status">
+    <img src="/favicon.svg" alt="" width="68" height="68">
+    <h1>青湾出租车</h1>
+    <p id="loadText">正在准备座舱…</p>
+    <progress id="loadBar" max="12" value="0"></progress>
+    <button data-action="reload" hidden>重新连接</button>
+  </div>
+  <noscript>运行语音座舱需要启用 JavaScript。</noscript>
+</body>
+</html>

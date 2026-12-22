@@ -1,0 +1,26 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>青湾镇 · 模型预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#292436;font:14px "Microsoft YaHei",sans-serif;color:#fff;overflow:hidden}
+canvas{display:block;touch-action:none}main,aside,nav,section,#map{position:fixed}main{inset:0;display:grid;place-items:center}
+nav,section,aside{background:#29253eef;border:1px solid #ffffff32;box-shadow:0 6px 22px #17162624;border-radius:18px;padding:6px;z-index:2;backdrop-filter:blur(12px)}
+nav{top:14px;left:50%;transform:translateX(-50%);max-width:98vw;display:flex;overflow:auto}
+button,select{background:transparent;color:#fff;padding:8px 14px;border:0;cursor:pointer;border-radius:12px;font:inherit;white-space:nowrap}
+select{background:#494568;min-width:86px;text-align:center}
+button:hover{background:#514967}.on,button.on:hover{color:#232049;background:#85f4e3;font-weight:bold}
+aside{display:none;top:80px;max-height:calc(100vh - 164px);right:18px;overflow:auto;width:282px;padding:16px 18px}
+aside.active{display:block}label{display:flex;align-items:center;justify-content:space-between;margin:9px 0}input{accent-color:#34d9cd;cursor:pointer}
+input[type=range]{width:125px}output{font-variant-numeric:tabular-nums;font-size:12px;color:#99eee8}
+h3{margin:12px 0 6px;font-size:15px;color:#92f7ee}hr{opacity:.25}section{bottom:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:97vw;overflow:auto;padding:7px 12px;white-space:nowrap}
+#map{display:none;max-width:98vw;max-height:calc(100vh - 150px);height:auto;width:auto;cursor:pointer;border-radius:19px;box-shadow:0 5px 26px #1810292b}
+#progress{width:16vw}#distance{min-width:105px}#ctrl{margin-left:9px;background:#564a71}
+@media(max-width:820px){nav{top:5px}button{padding:6px 9px}body{font-size:12px}aside{right:5px;top:58px;max-height:calc(100vh - 126px)}section{gap:6px;bottom:6px}#map{max-height:calc(100vh - 108px)}}
+
+#ctrl.on{color:#24223c;background:#85f4e3}
+body:not(.map-view) section{top:76px;bottom:auto}
+body:has(aside.active) section{display:none!important}
+aside{max-height:calc(100vh - 98px)}
+@media(max-width:820px){body:not(.map-view) section{top:54px}aside{max-height:calc(100vh - 65px)}}
+</style><main><canvas id="map" width="2010" height="1530"></canvas></main><nav></nav><aside></aside>
+<section>从 <select id="from"></select> 到 <select id="to"></select><input aria-label="沿路线检查" id="progress" type="range" value="0" min="0" max="1000"><output id="distance"></output><button id="ride">沿途查看</button></section>
+<script>/*DATA*/</script><script>/*BUNDLE*/</script></html>
