@@ -13,11 +13,12 @@ export class InputHealth{
     this.repairing=false
     if(speaking)this.recognized()
     else if(loud){
+      if(now-this.lastLoud>240)this.energyMs=0
       this.energyMs+=ms
       this.lastLoud=now
+      if(this.energyMs>=80)this.lastSpeech=now
       if(this.energyMs>=180&&this.pending==null){
         this.pending=now
-        this.warned=false
       }
     }else if(now-this.lastLoud>240)this.energyMs=0
     return first
@@ -25,7 +26,6 @@ export class InputHealth{
   recognized(){
     this.pending=null
     this.energyMs=0
-    this.warned=false
   }
   check(now){
     const gap=now-this.last
@@ -34,8 +34,8 @@ export class InputHealth{
       this.repairing=true
       return 'capture_gap'
     }
-    if(!this.warned&&this.pending!=null&&now>=this.lastLoud+6000&&gap<1000){
-      this.warned=true
+    if(this.pending!=null&&now>=this.lastSpeech+6000&&gap<1000){
+      this.recognized()
       return 'no_transcript'
     }
   }

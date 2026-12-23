@@ -113,7 +113,7 @@ export class QualityStore {
     const release=this.current()
     // Only advance the untouched factory record. A user-selected rollout
     // (including an explicit rollback) takes precedence across upgrades.
-    if(!release||release.id===1&&release.stable==='v8'&&release.candidate==='v8'&&release.pct===0)
+    if(!release||release.id===1&&release.stable===release.candidate&&release.stable!==productionVersion&&release.pct===0)
       this.rollout({stable:productionVersion,candidate:productionVersion,pct:0})
   }
   current(){return this.db.prepare('SELECT * FROM release ORDER BY id DESC LIMIT 1').get()}

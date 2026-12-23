@@ -6,8 +6,9 @@ import { Ride } from '../src/ride.mjs'
 import { definitions } from '../src/contracts.mjs'
 
 const surfaceNames=new Set(definitions.map(d=>d.name))
-export const corpus=routeCasesExpectedPaths(loadBenchmarkCases({suite:'all'}),
+export const benchmarkCases=suite=>routeCasesExpectedPaths(loadBenchmarkCases({suite}),
   {surfaceForTool:name=>surfaceNames.has(name)?'frontend':null})
+export const corpus=benchmarkCases('all')
 export const surfaces=parseJsonl(readFileSync(new URL('../vendor/qaa/examples/smart-cockpit/bench/cases/surface-compare.jsonl',import.meta.url),'utf8'))
 export const quantile=(xs,p)=>xs.length?[...xs].sort((a,b)=>a-b)[Math.ceil(xs.length*p)-1]:null
 export const timing=xs=>({n:xs.length,p50:quantile(xs,.5),p95:quantile(xs,.95),max:quantile(xs,1)})

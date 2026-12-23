@@ -10,6 +10,7 @@
     "start": "node src/server.mjs",
     "test": "node --test --test-concurrency=3 test/*.test.mjs",
     "verify": "node scripts/verify.mjs",
+    "audit:decisions": "node scripts/audit-decisions.mjs",
     "verify:runtime": "node scripts/verify-local.mjs --runtime-only",
     "verify:local": "node scripts/verify-local.mjs"
   },
@@ -31,5 +32,8 @@
     "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
     "@deepseek-ai/dsh-working-directory": "0.3.0-rc.4",
     "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "acorn": "8.19.2"
   }
 }

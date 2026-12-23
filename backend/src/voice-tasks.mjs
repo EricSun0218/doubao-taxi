@@ -3,7 +3,7 @@ import {NativeDelegationRuntime} from '../vendor/qaa/server/src/voice/native-del
 import {InputAssetRegistry} from '../vendor/qaa/server/src/voice/input-asset-registry.mjs'
 import {TaskManager} from '../vendor/qaa/server/src/task/task-manager.mjs'
 import {TaskOperations} from '../vendor/qaa/server/src/orchestration/task-operations.mjs'
-import {protectedText} from './contracts.mjs'
+import {unsafeInput,protectedText} from './contracts.mjs'
 
 // The upstream runtime owns deduplication, task state, update ordering and
 // connection ownership. Work carries no file attachments or player profile.
@@ -30,7 +30,7 @@ export class VoiceTasks{
   }
   handle(e,turn){
     const item=e.inputItemId
-    if(!this.frontend.ready||!item||!turn||turn!==this.link.ride.current||turn.cancelled||protectedText(e.input?.objective))return false
+    if(!this.frontend.ready||!item||!turn||turn!==this.link.ride.current||turn.cancelled||unsafeInput(e.input?.objective))return false
     const context={turnId:String(turn.id),turnGeneration:turn.id}
     const job=this.current={item,turn,context,delegation:e.delegationId,...Promise.withResolvers()}
     // The executor already has this ride's scoped history. Never relay a
@@ -46,10 +46,10 @@ export class VoiceTasks{
     this.link.manage(job.delegation,input)
     return job.promise
   }
-  finish(turn,text,background=false){
+  finish(turn,text,silent=false){
     const job=this.current
     if(!job||job.turn!==turn)return
-    job.background=background
+    job.silent=silent
     job.resolve({content:text})
   }
   async deliver(update){
@@ -62,15 +62,14 @@ export class VoiceTasks{
     }
     this.current=null
     this.link.delegated=null
-    if(job.background){
-      // The planning task has its own revision-checked announcement. A
-      // duplicate acknowledgement must not consume the pending notice.
+    // Keep the native task status and its result together. Work with its
+    // own announcement and requests for quiet end without forcing speech.
+    if(job.silent){
+      const sent=this.link.timeline.update({...update,kind:'progress'})
       this.link.schedule(true)
-      return {accepted:true}
+      return sent
     }
-    const task=job.id&&this.operations.get(job.id,this.context)
-    const content=task?.status==='completed'?task.result:'执行端暂时没有返回结果，请核对车况。'
-    return this.link.speakResult(job.turn,content)
+    return this.link.speakResult(job.turn,update.content)
   }
   invalidate(){
     const job=this.current

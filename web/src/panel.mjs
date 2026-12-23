@@ -4,7 +4,7 @@ import {rails,seatName,seatOffset} from '../../backend/src/seats.mjs'
 import {labBody,labAction} from './study.mjs'
 import {benchBody,benchField,benchAction,benchEvent} from './workbench.mjs'
 
-const titles={chat:'本趟聊天记录',mailbox:'游戏邮箱',outbox:'游戏邮箱',mailReply:'回复 HR',map:'导航',controls:'座舱',settings:'语音设置',detailsJob:'查询与任务',skill:'技能详情',
+const titles={chat:'本趟聊天记录',mailbox:'模拟邮箱',outbox:'模拟邮箱',mailReply:'回复 HR',map:'导航',controls:'座舱',settings:'语音设置',detailsJob:'查询与任务',skill:'技能详情',
   experiments:'座舱实验室',cases:'座舱实验室',lab:'座舱实验室',desk:'座舱实验室',scores:'座舱实验室',release:'座舱实验室',history:'座舱实验室'}
 const groups=[{controls:'车控',map:'路线',detailsJob:'任务',settings:'设置'},{experiments:'实验管理',cases:'用例与归因',lab:'对话追踪',scores:'业务回归',release:'版本发布'},{mailbox:'收件箱',outbox:'已发送'}]
 const choices=(items,selected)=>Object.entries(items).map(([key,val])=>'<option value="'+e(key)+'" '+(key===String(selected)?'selected':'')+'>'+e(val)+'</option>').join('')
@@ -44,7 +44,8 @@ function cabin(d){
     line('充电计划',(v.chargeSchedules?.length||0)+' 项')+
     (v.chargeSchedules||[]).map(s=>line(s.time||s.id,s.enabled?'已启用':'已暂停')).join('')+
     line(w?.city||'天气',(w?.dayweather||'暂无')+' '+(w?.daytemp||'')+'°C')
-  return section('分区温度',tune+line('空调',v.ac?((v.acMode==='heat'?'制热':'制冷')+' · 风量 '+v.acFan+' 档'):'已关闭')+
+  const charging=v.chargingStation?section(e(v.chargingStation)+' · 充电中',button('stopCharging','停止充电，继续行驶','forward','subtle')):''
+  return charging+section('分区温度',tune+line('空调',v.ac?((v.acMode==='heat'?'制热':'制冷')+' · 风量 '+v.acFan+' 档'):'已关闭')+
       (v.preconditioning?line('预处理','已开启'):''))+
     section('座椅',seats(v))+
     section('车载音乐',playback+stepper('媒体音量','volume',m.volume,0,11)+
@@ -78,8 +79,7 @@ function settings(d,sound){
   const speakers=d.provider==='doubao-seeduplex'?{vivi:'Vivi',yunzhou:'云舟'}:{juniper:'Juniper',cove:'Cove'}
   const profile='<label class="row"><span>语音服务</span><select id="voiceProvider">'+choices({'doubao-seeduplex':'豆包实时语音（计费）','codex-live':'Codex 实时语音'},d.provider)+'</select></label>'+
     '<label class="row"><span>助手音色</span><select id="speaker">'+choices(speakers,d.voice)+'</select></label>'+
-    '<label class="row"><span>助手性格</span><select id="persona">'+choices({sharp:'轻松幽默',healer:'温和耐心',curious:'好奇健谈',action:'简洁干练'},d.persona)+'</select></label>'+
-    (d.chatMode?'<label class="row"><span>主动聊天</span><select id="chatMode">'+choices({both:'定时和事件',timer:'仅定时',event:'仅事件',off:'关闭'},d.chatMode)+'</select></label>':'')+
+    (d.personaNames?'<label class="row"><span>助手性格</span><select id="persona">'+choices(d.personaNames,d.persona)+'</select></label>':'')+
     '<label class="row"><span>助手音量</span><input type="range" min="0.15" max="1" step=".01" id="outputVolume" value="'+sound.outputVolume+'"></label>'+
     '<label class="row"><span>音乐与音效</span><input type="range" min="0" max="1" step=".01" id="ambience" value="'+sound.ambience+'"></label>'
   return section('语音',profile)+
@@ -87,7 +87,11 @@ function settings(d,sound){
     section('自定义技能',skills.length?skills.map((k,i)=>'<div class="row">'+button('readSkill',e(k.name),'right','flat','data-index="'+i+'"')+button('deleteSkill','删除','','warn','data-index="'+i+'"')+'</div>').join(''):hints('暂无技能'))+
     section('视角与显示','<label class="row"><span>减少镜头晃动</span><input id="calm" type="checkbox" '+(d.calm?'checked':'')+'></label>'+
       '<label class="row"><span>锁定高画质</span><input id="quality" type="checkbox" '+(d.highQuality?'checked':'')+'></label>'+button('resetView','回到主视角','refresh','subtle'))+
-    section('隐私与许可','<details><summary>语音和本机数据</summary>'+hints('开麦后由所选服务处理语音。Codex 使用账号额度，豆包由火山引擎计费。复杂规划会将任务条件交给 DeepSeek。静音或切出页面即释放麦克风。')+
+    section('隐私与许可','<details><summary>语音和本机数据</summary>'+hints('开麦后由所选服务处理语音。Codex 使用账号额度，豆包由火山引擎计费。静音或切出页面即释放麦克风。')+
+      hints('只有你要求查询时，助手才会上网查公开资料。')+
+      hints('DeepSeek 按量计费，不接收录音。处理复杂任务时可按需获取你的委托、补充要求、相关任务记录、座舱场景和相关的长期偏好。')+
+      hints('你开口后，助手会在回答中顺带提到相关的新邮件和到期提醒。你也可以直接让助手读信。查询进行时，你可以继续说话。')+
+      hints('DeepSeek 会生成模拟来信并提炼要点，实时助手会收到发件人和来信要点。打开来信或实际听到来信内容时，邮件会标为已读。读信和拟稿时按需提供虚构来信、虚构简历、草稿和你的读写要求。')+
       hints('聊天记录在麦克风旁打开，刷新页面清空。本机保存脱敏操作事件、已确认的司机偏好和自定义技能。点单和邮件均为模拟。')+
       '</details><a href="/credits" target="_blank" rel="noopener">开源组件与许可</a>')
 }
@@ -102,31 +106,41 @@ function tasks(d){
   const status={idle:'无订单',selecting:'选择商品',cart_updated:'已加入购物车',awaiting_confirm:d.awaitingConsent?'等待语音确认':'确认已失效，请重新预览',completed:'已提交',cancelled:'已取消'}
   const orderBox=section('模拟购物单',line('进度',status[order.status]||order.status)+
     (order.status==='selecting'?order.items.map(t=>line(t.name,'¥'+t.price)):(order.preview?.items||order.purchased).map(t=>line(t.name,t.quantity+' 份'))).join('')+
+    (order.deliveryPlace?line('送达地点',order.deliveryPlace):'')+
     (order.preview?line('配送费',order.preview.fee?'¥'+order.preview.fee:'免配送费'):'')+
     (order.status!=='selecting'&&(order.preview||order.total)?line('合计','¥'+(order.preview?.total||order.total)):'')+
-    hints('仅游戏内有效。确认后不会产生真实订单或付款。'))
+    hints('仅模拟配送，不会产生真实订单或付款。'))
   return places+(entries.length?entries.map(j=>section(e(j.kind)+' · 第 '+j.rev+' 版',
     line('进度',({completed:'查证完成',running:'查证中',queued:'排队中',failed:'失败',cancelled:'已取消'})[j.status]||j.status)+
     (j.items||[]).map((p,i)=>p.source?'<div class="news"><b>'+e(p.source)+'　'+e(p.at)+'</b><p>'+e(p.fact)+'</p></div>':
       '<div class="news"><b>'+(i+1)+'　'+e(p.name)+'</b><p>绕行 '+Math.floor(p.seconds/60)+' 分 '+p.seconds%60+' 秒 · '+(p.open?'营业中':'已打烊')+' · '+(p.parking?'有车位':'无车位')+'</p></div>').join('')+
-    (j.status==='failed'?hints(e(j.content)):'')+hints('地图、店铺与资讯均为青湾镇的游戏数据。'))).join(''):
-    places?'':section('行程任务',hints('暂无查询')))+orderBox
+    (j.status==='failed'?hints(e(j.content)):'')+hints('地图、店铺与资讯均为青湾镇的模拟数据。'))).join(''):
+    places?'':section('本趟查询',hints('暂无查询')))+orderBox
 }
 function mailBody(d,folder){
-  const {inbox,reply,sent}=d.mailbox||{}
-  const note=hints('仅在本趟游戏中收发，使用虚构简历。请勿填写个人信息。')
+  const {inbox,unread,reply,sent,summary,working=[],errors={},assisted}=d.mailbox||{}
+  const note=hints('仅在本次模拟行程中收发，使用虚构简历。'+(assisted?'DeepSeek 协助收信、阅读和拟稿。':'')+'请勿填写个人信息。')
+  const retry=message=>hints(e(message))+button('retryMail','重试','refresh','subtle')
+  if(!assisted)return section('模拟邮箱',hints('未配置后台模型，暂时无法收发邮件。'))+note
   if(folder==='outbox'&&!sent)return section('已发送',hints('还没有发出邮件。'))+note
-  if(!inbox)return section('收件箱',hints('暂无新邮件。'))+note
+  if(!inbox)return section('收件箱',errors.receive?retry(errors.receive):hints(working.includes('receive')?'正在收取邮件…':'暂无新邮件。'))+note
   if(folder==='mailbox'){
-    return section(e(inbox.subject),line('发件人',inbox.from)+'<p class="plain">'+e(inbox.body)+'</p>'+
-      '<div class="buttons">'+(sent?button('outbox','已回复 · 查看邮件','check','subtle'):button('mailReply','回复并附上简历','mail','primary'))+'</div>')+note
+    const reading=summary?'<div class="mail-brief"><strong>来信重点</strong><p>'+e(summary)+'</p></div>':
+      errors.read?retry(errors.read):hints('正在读信，整理重点…')
+    const label=d.mailDraft!=null||reply.body?'继续编辑回信':'帮我拟回信'
+    const status=unread?'<span class="pill red">未读</span>':'<span class="pill green">已读</span>'
+    return section(status+' '+e(inbox.subject),line('发件人',inbox.from)+reading+'<p class="mail-body">'+e(inbox.body)+'</p>'+
+      '<div class="buttons">'+(sent?button('outbox','已回复 · 查看邮件','check','subtle'):button('mailReply',label,'mail','primary'))+'</div>')+note
   }
   const letter=sent||reply
+  const busy=working.includes('draft')
+  const redraft=button('redraft',reply.body?'重新草拟':'帮我草拟','refresh','subtle',busy?'disabled':'')
   const content=sent?'<p class="mail-body">'+e(letter.body)+'</p>':
-    '<label class="mail-edit">回信内容<textarea id="mailBody" maxlength="240" rows="4">'+e(d.mailDraft??reply.body)+'</textarea></label>'
+    '<label class="mail-edit">'+(busy?'正在草拟回信…':'回信内容')+'<textarea id="mailBody" maxlength="240" rows="5" placeholder="写下你想对 HR 说的话" '+(busy?'disabled':'')+'>'+e(d.mailDraft??reply.body)+'</textarea></label>'+
+    (errors.draft?hints(e(errors.draft)):'')+(!busy?hints('可以自己修改，或让助手再写一版。说要发送时就会用这版。'):'')
   return section(e(letter.subject),line('收件人',letter.to)+content)+
     section('附件 · '+e(letter.attachment.name),'<p class="mail-body">'+e(letter.attachment.text)+'</p>')+
-    note+(sent?'':'<div class="buttons">'+button('sendResume','确认发送简历','mail','primary')+button('mailbox','返回收件箱','','subtle')+'</div>')
+    (sent?'':'<div class="buttons">'+button('sendResume','确认发送简历','mail','primary',busy?'disabled':'')+redraft+button('mailbox','返回收件箱','','subtle')+'</div>')+note
 }
 function skill(d){
   const s=d.skill
@@ -187,7 +201,6 @@ export function drawer(api){
   }
   function hide(){
     if(current==='chat')html(body,'')
-    if(current)send({type:'panel',open:false})
     current=''
     pane.hidden=$('shade').hidden=true
     $('game').inert=false
@@ -195,7 +208,7 @@ export function drawer(api){
   }
   function show(key,{preserve=false}={}){
     if(!d.fare||!titles[key])return
-    if(!current){back=document.activeElement;send({type:'panel',open:true})}
+    if(!current)back=document.activeElement
     if(key==='lab'&&!preserve){lab.id=lab.turn=lab.view=lab.to=null;lab.follow=true}
     current=key
     $('game').inert=true
@@ -217,11 +230,25 @@ export function drawer(api){
     }else if(Object.hasOwn(groups[1],parent))send({type:'report'})
     if(key==='settings')send({type:'details'})
     if(key==='mailbox'&&d.mailbox?.unread)send({type:'mail.read'})
-    if(key==='mailReply')return $('mailBody')?.focus({preventScroll:true})
+    if(key==='mailReply'){
+      const m=d.mailbox
+      if(m.assisted&&!m.reply.body&&d.mailDraft==null&&!m.working.includes('draft')&&!m.errors.draft)
+        send({type:'mail.draft'})
+      return $('mailBody')?.focus({preventScroll:true})
+    }
     $('close').focus({preventScroll:true})
   }
   function action(key,el){
     if(key==='close')return hide()
+    if(key==='retryMail')return send({type:'mail.retry'})
+    if(key==='redraft'){
+      if(d.mailDraft!=null&&el.dataset.armed!=='true'){
+        el.dataset.armed='true'
+        el.textContent='覆盖手动修改并重写'
+        return
+      }
+      return send({type:'mail.draft'})
+    }
     if(key==='sendResume'){
       const body=$('mailBody').value.trim()
       if(!body)return toast('请填写回信内容。')
@@ -234,6 +261,7 @@ export function drawer(api){
       if(run)send({type:'bench',id:run.id})
     }
     if(key==='resetView'){d.view.snap();$('reset').hidden=true;return hide()}
+    if(key==='stopCharging')return send({type:'tap',kind:key})
     if(key==='slideSeat')return send({type:'tap',kind:'seatPosition',seat:el.dataset.seat,action:el.dataset.move})
     if(key==='step'){
       const zone=el.dataset.key
@@ -259,14 +287,16 @@ export function drawer(api){
   pane.oncompositionend=({target:t})=>{ui.composing=false;if(isBench(current))benchField(t,'input',workspace)}
   pane.oninput=({target:t})=>{
     if(isBench(current))return benchField(t,'input',workspace)
-    if(t.id==='mailBody')d.mailDraft=t.value
+    if(t.id==='mailBody'){
+      send({type:'mail.edit',body:t.value})
+      d.mailDraft=t.value
+    }
     if(['outputVolume','ambience'].includes(t.id))sound.setGain(t.id,t.value)
   }
   pane.onchange=({target:t})=>{
     if(isBench(current))return benchField(t,'change',workspace)
     if(t.dataset.comfort)send({type:'tap',kind:t.dataset.comfort,seat:t.dataset.seat,value:+t.value})
     if(t.id==='strategy')send({type:'tap',kind:'strategy',value:+t.value})
-    if(t.id==='chatMode')send({type:'config',chatMode:t.value})
     if(t.id==='voiceProvider')send({type:'config',provider:t.value})
     if(t.id==='speaker'||t.id==='persona')send({type:'config',voice:$('speaker').value,persona:$('persona').value})
     if(t.id==='calm')d.calm=t.checked
@@ -285,6 +315,10 @@ export function drawer(api){
     mail:change=>{
       if(current==='mailReply'&&change==='sent')return show('outbox')
       if(current==='mailbox'&&d.mailbox?.unread)send({type:'mail.read'})
+      if(current==='mailReply'&&['working','drafted','failed','cancelled'].includes(change)){
+        refresh('mailReply')
+        if(change==='drafted')$('mailBody')?.focus({preventScroll:true})
+      }
       refresh('mailbox','outbox')
     },
     inspect:view=>{

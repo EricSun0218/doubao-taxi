@@ -17,7 +17,7 @@ const pill=(g,x,y,w,h,r,c)=>{
   g.roundRect(x,y,w,h,r)
   g.fill()
 }
-const color={sleep:'#8feafa',ready:'#5ff8e9',listen:'#39ffee',wait:'#ffcf62',speak:'#87caff',muted:'#bdc7d5',retry:'#ffbd6b'}
+const color={connecting:'#ffbd6b',sleep:'#8feafa',ready:'#5ff8e9',listen:'#39ffee',wait:'#ffcf62',speak:'#87caff',muted:'#bdc7d5',retry:'#ffbd6b'}
 
 // The car's own instrument strip carries warnings for hardware outside the
 // cabin. The hood and hatch lift independently in the little side profile.

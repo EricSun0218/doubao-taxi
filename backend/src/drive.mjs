@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { town, gameLocation, pathBetween } from './town.mjs'
+import { town, stationFor, gameLocation, pathBetween } from './town.mjs'
 
 const {nodes,laneOffset}=town
 const exits=nodes.map(()=>[])
@@ -64,6 +64,18 @@ export function measure(points){
   return {length,sample,segments}
 }
 
+// Measure the stop along the actual lane, after any bend or replan. A
+// nearest graph node can be several car lengths away from the station.
+function stationDistance(path,from,{road,curb}){
+  const target=add(road,tangent(road,curb),laneOffset)
+  for(const {a,b,size,at} of path.segments){
+    if(at+size<from)continue
+    const offset=cap(((target[0]-a[0])*(b[0]-a[0])+(target[1]-a[1])*(b[1]-a[1]))/size,0,size)
+    if(at+offset>=from&&dist(target,mix(a,b,offset/size))<.01)return at+offset
+  }
+  return Infinity
+}
+
 export class AutoDrive extends EventEmitter {
   speed=0
   meters=0
@@ -78,8 +90,17 @@ export class AutoDrive extends EventEmitter {
     this.pickup=pickup
     this.cruise=cruise
     this.pose={x:-laneOffset,z:0,yaw:Math.PI}
-    this.onRoute=n=>this.route(n)
+    ride.approach=()=>this.speed>0?this.continuation():null
+    this.onRoute=(n,version,action)=>this.route(n,action)
+    this.onResume=()=>{
+      if(!ride.station)return
+      ride.leaveStation()
+      this.parked=false
+      ride.driving=true
+      this.emit('change',this.frame())
+    }
     ride.on('route',this.onRoute)
+    ride.on('resume',this.onResume)
   }
   // A car cannot reverse along the previous lane when the nearest intersection
   // happens to be behind it. Finish a bend already in progress, then join a
@@ -105,19 +126,31 @@ export class AutoDrive extends EventEmitter {
           distance=reach
         }
       }
-      if(anchor>=0)return {prefix:prefix.slice(0,-1),center,anchor}
+      if(anchor>=0)return {prefix:prefix.slice(0,-1),center,anchor,distance:at-this.meters+distance}
     }
-    return {prefix:[...prefix,[this.pose.x,this.pose.z]],anchor:this.ids.at(-1)}
+    return {prefix:[...prefix,[this.pose.x,this.pose.z]],anchor:this.ids.at(-1),distance:end-this.meters}
   }
-  route(nav){
+  route(nav,action){
     const guided=nav.status==='navigating'&&nav.route?.legs.length
     const legs=guided?nav.route.legs:[]
     const join=this.continuation()
-    const first=guided?(join?pathBetween(join.anchor,legs[0].path.at(-1),nav.strategy).path:legs[0].path):[join?.anchor??this.ride.node]
-    this.stops=legs.slice(0,-1).map((leg,i)=>({name:nav.waypoints[i],node:leg.path.at(-1)}))
+    const ids=[join?.anchor??this.ride.node]
+    const station=this.ride.station
+    this.destinationStation=guided&&stationFor(nav.destination,legs.at(-1).path.at(-1))
+    if(station&&guided&&(action==='navigation_start'||nav.destination!==this.destination)
+      &&this.destinationStation!==station)this.ride.leaveStation()
+    this.stops=[]
+    for(const [i,leg] of legs.entries()){
+      const node=leg.path.at(-1),terminal=i===legs.length-1
+      const path=!i&&join?pathBetween(join.anchor,node,nav.strategy).path:leg.path
+      ids.push(...path.slice(1))
+      const name=terminal?nav.destination:nav.waypoints[i]
+      const site=terminal?this.destinationStation:stationFor(name,node)
+      if(!terminal||site&&site!==this.ride.station)this.stops.push({name,node,station:site,terminal,index:ids.length-1})
+    }
     this.destination=guided?nav.destination:null
     this.visited=[]
-    this.follow([...first,...legs.slice(1).flatMap(l=>l.path.slice(1))],join)
+    this.follow(ids,join)
   }
   // The navigation tool owns the itinerary. Its last point is not a brake
   // command. Extend only the physical lane, never the stored waypoints.
@@ -143,7 +176,19 @@ export class AutoDrive extends EventEmitter {
       extra+=last
     }
     this.ids=ids
-    let lane=laneFor(join?.center?[join.center,...this.ids]:this.ids)
+    const centers=[...ids]
+    // A straight route on the far side needs two round turns, one into
+    // the curb lane and one back after departure. Keep the itinerary intact.
+    for(const {station,index} of this.stops.toReversed()){
+      if(!station)continue
+      const {road,curb}=station
+      const incoming=nodes[ids[index-1]]??join?.center
+      if(!incoming)continue
+      const d=tangent(incoming,road),out=tangent(road,nodes[ids[index+1]])
+      if(d[0]===out[0]&&d[1]===out[1]&&dist(add(road,right(d),laneOffset),curb)>dist(road,curb))
+        centers.splice(index,1,add(road,d,2*laneOffset),add(road,d,-2*laneOffset))
+    }
+    let lane=laneFor(join?.center?[join.center,...centers]:centers)
     // The pickup bay faces north. Departing to the south requires a real
     // lane change around a semicircle, including the extra time and distance.
     if(this.pickup&&this.generation===1&&this.ids[0]===15&&lane[0][0]<0){
@@ -166,16 +211,18 @@ export class AutoDrive extends EventEmitter {
     this.path=measure(lane)
     this.meters=0
     this.pose=this.path.length?this.path.sample(0):this.pose
-    this.parked=!this.path.length
+    this.parked=!!this.ride.station||!this.path.length
     if(this.parked)this.speed=0
     this.ride.driving=!this.parked
     this.emit('change',this.frame())
   }
   frame(){
-    const left=Math.max(0,(this.path?.length||0)-this.meters)
+    const arrived=this.ride.station&&this.ride.station===this.destinationStation
+    const target=this.stops?.[0]
+    const total=arrived?this.meters:target?.terminal&&Number.isFinite(target.at)?target.at:this.path?.length||0
     return {...this.pose,generation:this.generation,speed:this.speed,kmh:Math.round(this.speed*3.6),
-      odometer:this.odometer,elapsed:this.seconds,distance:this.meters,remaining:left,
-      total:this.path?.length||0,parked:this.parked,
+      odometer:this.odometer,elapsed:this.seconds,distance:this.meters,remaining:Math.max(0,total-this.meters),
+      total,parked:this.parked,
       node:this.ride.node,clock:this.ride.minutes,street:gameLocation(this.ride.node).name}
   }
   advance(dt){
@@ -195,9 +242,12 @@ export class AutoDrive extends EventEmitter {
     this.ride.driving=true
     const upcoming=this.path.sample(this.meters+5)
     const turn=Math.abs(Math.sin((upcoming.yaw-this.pose.yaw)/2))
-    const limit=this.cruise/(1+1.65*turn)
+    const stop=this.stops[0]
+    if(stop?.station)stop.at??=stationDistance(this.path,this.meters,stop.station)
+    const left=stop?.station?Math.max(0,stop.at-this.meters):Infinity
+    const limit=Math.min(this.cruise/(1+1.65*turn),Math.sqrt(4*left))
     this.speed+=cap(limit-this.speed,-2.5*dt,1.45*dt)
-    const moved=this.speed*dt
+    const moved=Math.min(this.speed*dt,left)
     this.meters+=moved
     this.odometer+=moved
     this.pose=this.path.sample(this.meters)
@@ -207,9 +257,15 @@ export class AutoDrive extends EventEmitter {
       this.ride.node=nearest
       this.ride.service.store.update(this.ride.owner,['location'],s=>{s.location=gameLocation(nearest)})
     }
-    const stop=this.stops[0]
-    if(stop&&dist(pos,nodes[stop.node])<3.5){
+    if(stop&&(stop.station?left===moved:dist(pos,nodes[stop.node])<3.5)){
       this.stops.shift()
+      if(stop.station){
+        this.speed=0
+        this.parked=true
+        this.ride.driving=false
+        this.ride.parkAtStation(stop.station)
+      }
+      if(stop.terminal)return
       this.visited.push(stop)
       this.ride.service.store.update(this.ride.owner,['navigation'],s=>{
         s.navigation.waypoints.shift()
@@ -226,7 +282,9 @@ export class AutoDrive extends EventEmitter {
     }
   }
   close(){
+    delete this.ride.approach
     this.ride.off('route',this.onRoute)
+    this.ride.off('resume',this.onResume)
     this.removeAllListeners()
   }
 }

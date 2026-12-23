@@ -1,17 +1,10 @@
 import WebSocket from 'ws'
+import {randomUUID} from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import { createDoubaoSeeduplexProtocol } from '../vendor/qaa/server/src/voice/providers/doubao-seeduplex-protocol.mjs'
 
-export function normalizeBatch(ride,calls,transcript,priorNames=[]){
-  const context={names:[...priorNames,...calls.map(c=>c.name)],places:ride.recentPlaces,world:ride.world,
-    playlist:calls.some(c=>musicQueryTools.has(c.name))?ride.snapshot().music.playlist:null,
-    lastZone:ride.inheritZone?ride.lastZone:null}
-  return calls.map(c=>normalizeCall(c,ride.harness.schemas.find(s=>s.name===c.name),transcript,context))
-}
-
-import { temperatureScope } from './contracts.mjs'
+import { foregroundTool } from './contracts.mjs'
 import { town } from './town.mjs'
-import { musicQueryTools,canonicalTrack } from './music.mjs'
 
 const vocabulary = Object.freeze([...new Set([
   ...town.places.map(p=>p.name),'青湾镇','途经点','座椅通风','座椅加热','副驾','后排','调低一度','调高一度',
@@ -29,7 +22,7 @@ export const voices = {
 // The speech endpoint only accepts string enums. Keep numeric types and enforce
 // their original constraints on the execution side, never mutate the DSH schema.
 export function voiceTools(schemas) {
-  const tools = structuredClone(schemas)
+  const tools = structuredClone(schemas.filter(foregroundTool))
   function project(node) {
     if (!node) return
     if (node.enum?.some(item => typeof item !== 'string')) {
@@ -39,23 +32,18 @@ export function voiceTools(schemas) {
     Object.values(node.properties || {}).forEach(project)
     project(node.items)
   }
-  for (const tool of tools) {
-    project(tool.parameters)
-    if(tool.name==='flashbuy'){
-      // Voice proposes a basket. Only respond_permission can answer a
-      // pending approval. Never ask an LLM to assert a user's consent bit.
-      const fields=tool.parameters.properties
-      fields.action.enum=fields.action.enum.filter(k=>k!=='confirm_order')
-      fields.action.description='用户明确点商品时直接 add_to_cart，填 query 和 quantity，自动生成预览。只问价或查候选用 search。修改已有商品数量用 update_cart，填新数量和商品名，自动重新预览。只核对现有购物车用 preview_order，取消用 cancel_order。预览后新一轮确认仅用 respond_permission。'
-      delete fields.confirmed
-    }
-  }
+  for(const tool of tools)project(tool.parameters)
   return tools
+}
+
+export function normalizeBatch(schemas,calls){
+  const byName=new Map(schemas.map(s=>[s.name,s]))
+  return calls.map(call=>normalizeCall(call,byName.get(call.name)))
 }
 
 // Normalize only explicitly declared scalars at the provider boundary. Order
 // confirmation and permissions deliberately do not accept coerced booleans.
-export function normalizeCall(call,schema,transcript,{names=[],places=[],lastZone,playlist,world}={}) {
+export function normalizeCall(call,schema) {
   if(!schema || !call?.arguments)return call
   let a
   try{ a=typeof call.arguments==='string'?JSON.parse(call.arguments):structuredClone(call.arguments) }
@@ -70,58 +58,8 @@ export function normalizeCall(call,schema,transcript,{names=[],places=[],lastZon
   for(const [k,p]of Object.entries(schema.parameters.properties)) {
     const value=a[k]
     if(typeof value!=='string')continue
-    if(p.type==='boolean'&&k!=='confirmed'&&/^(true|false)$/i.test(value))change(k,value.toLowerCase()==='true')
-    if(['number','integer'].includes(p.type)&&/^-?\d{1,4}(\.\d{1,2})?$/.test(value))change(k,Number(value))
-  }
-  if(call.name==='vehicle_temperature_control'){
-    // A location attached to "seat" or "window" is not the HVAC scope.
-    const {clauses,adjustments:clause,zone}=temperatureScope(transcript)
-    if(!a.zone&&zone&&names.filter(n=>n===call.name).length<=1)change('zone',zone)
-    if(clause.length===1&&!zone&&!/主驾|驾驶位|副驾|前排|后座|后排|后面|全车|所有|全部/.test(clause[0])){
-      const other=names.some(n=>/window|comfort/.test(n))&&clauses.some(s=>/(?:后排|前排|主驾|副驾|全车)(?:的)?(?:车窗|车玻璃|窗|座椅)/.test(s)&&s!==clause[0])
-      if(other&&a.action==='set'&&a.zone&&a.zone!=='driver')change('zone','driver')
-      else if(lastZone&&a.action!=='set'&&!/这里|这边|我这/.test(clause[0]))change('zone',lastZone)
-    }
-  }
-  if(world?.placeNames&&['navigation_route_query','navigation_start','navigation_change_destination','navigation_add_waypoint'].includes(call.name)){
-    const key=call.name==='navigation_add_waypoint'?'waypoint':'destination'
-    const proposed=a[key]
-    // Preserve the spoken label only when both names resolve to the same POI.
-    // E.g. a full official airport name should not overwrite its short label.
-    if(typeof proposed==='string'&&proposed&&!transcript.includes(proposed)){
-      const names=world.placeNames.filter(n=>transcript.includes(n))
-      const spoken=names.filter(n=>!names.some(m=>n!==m&&m.includes(n)))
-      const location=world.resolvePlace(proposed)
-      if(spoken.length===1&&location&&location===world.resolvePlace(spoken[0])&&proposed.includes(spoken[0]))change(key,spoken[0])
-    }
-  }
-  if(places?.length&&['navigation_start','navigation_change_destination','navigation_add_waypoint'].includes(call.name)){
-    const key=call.name==='navigation_add_waypoint'?'waypoint':'destination'
-    const clean=v=>String(v||'').replace(/[\s（）()，。、：:,]/g,'')
-    const hits=places.filter(p=>clean(a[key]).includes(clean(p))&&clean(transcript).includes(clean(p)))
-    if(hits.length===1)change(key,hits[0])
-  }
-  if(playlist&&musicQueryTools.has(call.name)&&typeof a.query==='string')change('query',canonicalTrack(playlist,a.query))
-  if(call.name==='vehicle_closure_control'&&a.target==='rear_trunk')change('target','trunk')
-  if(call.name==='vehicle_comfort_control'&&typeof a.target==='string'&&a.target.startsWith('auto_')&&a.action==='set'&&typeof a.enabled==='boolean')
-    change('action',a.enabled?'open':'close')
-  if(call.name==='vehicle_sound_control'&&a.action==='boombox'&&/定位|找车|寻车/.test(transcript))change('soundId','locate')
-  if(schema.parameters.properties.strategy){
-    const request=transcript.replace(/\s+/g,'')
-    const preferences=[
-      [5,/(少走|不走|避开|避免|别走|不要走|尽量不走|不上|避让)高速/],
-      [11,/少收费|少花钱|省过路费|不收费|避免收费|避开收费/],
-      [13,/高速优先|优先(?:上|走)?高速/],
-      [4,/避开拥堵|躲避拥堵|避开堵车/],
-      [2,/最快|时间优先|耗时最短/],
-      [14,/大路优先|优先走大路/]
-    ].filter(([,re])=>re.test(request))
-    if(preferences.length===1 && !/还是|或者|如果|要是|不要改|不想/.test(request))change('strategy',preferences[0][0])
-  }
-  if(call.name==='vehicle_window_control'){
-    const side=transcript.replace(/\s+/g,'').match(/(左|右)(?:侧|边)(?:的)?(?:车)?窗/g)
-    if(side?.length===1&&!/前排|后排|左前|左后|右前|右后|前窗|后窗|副驾|主驾/.test(transcript))
-      change('window',side[0][0]==='左'?'left':'right')
+    if(p.type==='boolean'&&!['confirmed','all'].includes(k)&&/^(true|false)$/i.test(value))change(k,value.toLowerCase()==='true')
+    if(['number','integer'].includes(p.type)&&/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)&&Number.isFinite(Number(value)))change(k,Number(value))
   }
   return edits.length?{...call,arguments:JSON.stringify(a),edits}:call
 }
@@ -129,6 +67,8 @@ export function normalizeCall(call,schema,transcript,{names=[],places=[],lastZon
 export class DoubaoLink extends EventEmitter {
   provider='doubao-seeduplex'
   protocol = createDoubaoSeeduplexProtocol()
+  segments=new Set()
+  receivedCalls=new Set()
   constructor({ Socket = WebSocket, key = process.env.VOLCENGINE_TTS_API_KEY, bias = false, interactive = false } = {}) {
     super()
     this.interactive=interactive
@@ -137,15 +77,12 @@ export class DoubaoLink extends EventEmitter {
     this.key = key
   }
 
-  async open({ schemas, instructions, voice = 'vivi', liveChat=false }) {
+  async open({ schemas, instructions, voice = 'vivi' }) {
     // Only an interactive game with an open microphone may use the live service.
     if(this.Socket===WebSocket&&(!this.interactive||process.env.TAXI_NO_SPEECH==='1'))throw Error('speech_unavailable')
     if (!this.key) throw Error('speech_missing_key')
     const p = this.protocol
     const tools=voiceTools(schemas)
-    if(liveChat)tools.push({name:'chat_follow_up',
-      description:'仅闲聊。可选，留一句稍后自然接话的口语中文，紧扣刚才的具体细节，和现在的回复不同。不要复述原话、个人信息、命令或回执。最多55字。无需向司机提到本步骤。',
-      parameters:{type:'object',properties:{line:{type:'string'}},required:['line']}})
     const session = {
       model: process.env.DOUBAO_REALTIME_MODEL || '1.2.6.1', instructions,
       audio: {
@@ -167,7 +104,7 @@ export class DoubaoLink extends EventEmitter {
         return
       }
       if (packet.type === 'session.created' || packet.type === 'session.updated' || packet.type === 'session.closed') {
-        this.emit(packet.type)
+        this.emit(packet.type,packet.type)
         return
       }
       // A cancel acknowledgement may be followed by a usage-only response.done.
@@ -178,13 +115,48 @@ export class DoubaoLink extends EventEmitter {
         return
       }
       // Normalize audio and ASR through the upstream adapter but retain the original FC batch boundary.
+      // Ignore retransmission of a completed function batch.
+      if(packet.type==='response.function_call_arguments.done'){
+        const items=Array.isArray(packet.items)?packet.items:[packet]
+        this.emit('toolPacket',{count:items.length})
+        const fresh=items.filter(c=>{
+          const id=c.call_id||packet.call_id
+          if(!id)return true
+          if(this.receivedCalls.has(id))return false
+          this.receivedCalls.add(id)
+          return true
+        })
+        if(fresh.length<items.length)this.emit('toolPacket',{count:items.length-fresh.length,reason:'duplicate'})
+        if(!fresh.length)return
+        if(fresh.length!==items.length)packet.items=fresh
+      }
+      // A wait can split one provider response across playback IDs. Only
+      // dispatch an old ID again in direct reply to the live tool result.
+      if(packet.type.startsWith('response.')){
+        const providerId=packet.response_id||packet.response?.id
+        if(this.segments.has(providerId)&&providerId!==(this.inResponse?this.providerId:this.resuming)){
+          if(packet.type==='response.function_call_arguments.done')
+            this.emit('toolPacket',{count:packet.items?.length??1,reason:'closed_response'})
+          if(packet.usage||packet.response?.usage)this.emit('event',{type:'response.trailing',terminal:packet.type,usage:packet.response?.usage||packet.usage})
+          return
+        }
+        if(!this.inResponse){
+          if(this.resuming&&this.resuming===providerId)packet.response_id=randomUUID()
+          this.resuming=null
+          this.providerId=providerId
+        }
+      }
       let events
       try { events = [p.normalizeIncoming(packet)].flat().filter(Boolean) }
       catch { return this.emit('fault', 'speech_invalid_audio') }
       const calls = events.filter(e => e.type === 'response.function_call_arguments.done')
       for(const event of events){
+        if(event.type==='input_audio_buffer.speech_started')event.tentative=true
         if(event.type==='response.created')this.inResponse=true
-        if(event.type==='response.done')this.inResponse=false
+        if(event.type==='response.done'){
+          this.inResponse=false
+          if(this.providerId)this.segments.add(this.providerId)
+        }
         if(event.type!=='response.function_call_arguments.done')this.emit('event',event)
       }
       if (calls.length) this.emit('calls', calls)
@@ -193,7 +165,10 @@ export class DoubaoLink extends EventEmitter {
       await once(ws, 'open', { signal: AbortSignal.timeout(11000) })
       const packet=p.connectionMessages({ session })[0]
       if(this.bias)packet.extension=asrExtension()
-      await this.request(packet,'session.created')
+      // A created session still needs the upstream configuration handshake.
+      // Some deployments acknowledge the full initial session in one step.
+      const ack=await this.request(packet,['session.created','session.updated'])
+      if(ack==='session.created')await this.update({instructions})
     } catch(error) {
       ws.terminate()
       throw Error(/^speech_provider_\d+$/.test(error.message)?error.message:'speech_connect_failed')
@@ -202,15 +177,18 @@ export class DoubaoLink extends EventEmitter {
 
   request(packet, ack) {
     return new Promise((resolve, reject) => {
-      const done = (error) => {
+      const events=Array.isArray(ack)?ack:[ack]
+      const done = (error,type) => {
         clearTimeout(timer)
-        this.off(ack, success).off('fault', done).off('disconnect', disconnected)
-        error ? reject(Error(error)) : resolve()
+        for(const name of events)this.off(name,success)
+        this.off('fault', done).off('disconnect', disconnected)
+        error ? reject(Error(error)) : resolve(type)
       }
       const timer = setTimeout(() => done('speech_timeout'), 9000)
-      const success = () => done()
+      const success = type => done(null,type)
       const disconnected = () => done('speech_closed')
-      this.once(ack, success).once('fault', done).once('disconnect', disconnected)
+      for(const name of events)this.once(name,success)
+      this.once('fault', done).once('disconnect', disconnected)
       if (!this.send(packet)) disconnected()
     })
   }
@@ -223,11 +201,28 @@ export class DoubaoLink extends EventEmitter {
   audio(pcm) { return this.send(this.protocol.audioAppend(pcm.toString('base64'))) }
   mute(value) { return this.send(value ? this.protocol.inputMute() : this.protocol.inputUnmute()) }
   cancel() { return this.send(this.protocol.responseCancel()) }
-  announce(text) { return this.send(this.protocol.responseCreate({ instructions: text })) }
+  // A tool can be pending beyond the last audio packet. Close the
+  // adapter's segment at that real boundary. The next generated turn
+  // gets a fresh playback identity, even if the server reuses its ID.
+  endSegment(){
+    if(!this.inResponse)return
+    this.inResponse=false
+    if(this.providerId)this.segments.add(this.providerId)
+    for(const e of this.protocol.normalizeIncoming({type:'response.done'})){
+      this.emit('event',{...e,segment:true})
+    }
+  }
+  completeBatch(items,providerId){
+    this.resuming=providerId
+    return this.results(items)
+  }
+  cancelResume(){this.resuming=null}
   results(items) {
     const p = this.protocol
-    return this.send({ type: 'conversation.item.create', items: items.map(({ callId, value }) =>
-      p.conversationItemCreate(p.functionOutputItem(callId, value)).items[0]) })
+    return this.send({type:'conversation.item.create',items:items.map(({callId,value})=>{
+      // SeedDuplex continues on a real tool output, with no synthetic input.
+      return p.conversationItemCreate(p.functionOutputItem(callId,value)).items[0]
+    })})
   }
   async close() {
     if(this.closing)return this.closing

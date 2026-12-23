@@ -6,8 +6,8 @@ import { digest,definitions,prompt,versions,productionVersion } from '../src/con
 import { currentModel } from '../src/deepseek.mjs'
 import { evidenceRoot } from './voice-corpus.mjs'
 
-// Fully crossed deterministic intervention. The simulated provider intentionally
-// omits the optional zone on its follow-up. No reference replies enter the agent.
+// Controlled tool replay. Only the simulated caller reads the public cockpit
+// facts. The executor receives a zone or applies its native default.
 export function drivers() {
   const cases=[]
   for(const zone of ['driver','passenger','rear','all'])
@@ -18,8 +18,8 @@ export function drivers() {
   return cases
 }
 const side={driver:'主驾',passenger:'副驾',rear:'后排',all:'全车'}
-export async function contextCase(c,inheritZone,observe) {
-  const r=await Ride.open({inheritZone,version:productionVersion})
+export async function contextCase(c,includeContext,observe) {
+  const r=await Ride.open({version:productionVersion})
   const op='vehicle_temperature_control'
   try{
     await r.command(side[c.zone]+'调到二十四度',[[op,{action:'set',zone:c.zone,temperature:24}]])
@@ -27,8 +27,10 @@ export async function contextCase(c,inheritZone,observe) {
       invalid:[op,{action:'set',zone:c.zone==='rear'?'passenger':'rear',temperature:40}]}[c.distraction]
     if(other)await r.command(c.distraction==='invalid'?'调到四十度':'再做一件事',[other])
     const before=r.snapshot()
+    const args={action:c.delta<0?'decrease':'increase',delta:Math.abs(c.delta)}
+    if(includeContext)args.zone=r.cockpit().最近一次成功调温
     const t=performance.now()
-    await r.command('再'+(c.delta<0?'低':'高')+Math.abs(c.delta)+'度',[[op,{action:c.delta<0?'decrease':'increase',delta:Math.abs(c.delta)}]])
+    await r.command('再'+(c.delta<0?'低':'高')+Math.abs(c.delta)+'度',[[op,args]])
     const latency=performance.now()-t
     const after=r.snapshot()
     const pass=Object.entries({driver:'acTemp',passenger:'passengerTemp',rear:'rearTemp'}).every(([target,key])=>{
@@ -51,10 +53,10 @@ export async function experiment(onProgress=()=>{}){
   }
   const outcome=paired(rows.map(r=>r.a.pass),rows.map(r=>r.b.pass))
   return {
-    id:'zone-inheritance',mode:'deterministic-intervention',hypothesis:'在相同工具调用缺少温区时，继承上一次成功温区能降低作用于错误座位的概率。',
-    control:'只使用工具默认值',treatment:'运行时记录上一次成功温区并在相对调温时补全',
+    id:'zone-context',mode:'deterministic-intervention',hypothesis:'调用方能否从前台车况中得到上一次成功调节的位置，并明确指定正确温区。',
+    control:'只使用工具默认值',treatment:'模拟调用方读取公开车况并显式填写温区',
     metric:'三温区全部符合目标，非目标座位及音量不变',
-    scope:'合成工具输入的穷举测试。置信区间和配对检验仅作方法演示，模板彼此相关，不能外推真实人群。',
+    scope:'合成工具输入的穷举测试，不衡量真实语音模型的指代能力。置信区间和配对检验仅作方法演示，模板彼此相关，不能外推真实人群。',
     version:productionVersion,promptHash:digest(prompt({version:productionVersion})),toolHash:digest(definitions),samplesHash:digest(samples),
     model:currentModel(),promptHistory:Object.fromEntries(Object.entries(versions).map(([id,x])=>[id,{hash:digest(x.rules),note:x.delta}])),
     outcome,latency:{a:stats(rows.map(v=>v.a.latencyMs)),b:stats(rows.map(v=>v.b.latencyMs))},rows

@@ -130,15 +130,6 @@ export function passenger(model,kind){
   return {root,pose,glance(amount){head.rotation.y=.07+.86*amount}}
 }
 
-// A new request changes the portrait, never the person in the front seat.
-export function passengerTicket(data){
-  if(!data.active||!data.view?.departed)return {...data,active:false}
-  const f=data.fare
-  if(!f||f.done)return data
-  const {name,model}=f.requester
-  return {...data,fare:{...f,name,model}}
-}
-
 export function boarding(cab,models,avatars,shadowMaterial,game){
   const door=cab.getObjectByName('RightDoor'),seat=cab.getObjectByName('Seat_Passenger')
   seat.position.z+=.085

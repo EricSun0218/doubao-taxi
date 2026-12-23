@@ -57,6 +57,10 @@ export function badcases(group) {
   }
   return rows
 }
+export function reviewInput(c,record){
+  return {rubric:c.response_quality?.rubric||'车况须与用户要求一致',stateMatches:record.score.state,
+    turns:record.audio.map((t,i)=>({before:t.before,user:c.turns[i].user,asr:t.asr,calls:t.effective||t.calls,tools:t.tools,reply:t.reply}))}
+}
 export async function assess(group='real-v2') {
   if(!/^(real|short|long|night|holdout|probe)-[\w-]+$/.test(group))throw Error('not_a_synthetic_run')
   const root=join(evidenceRoot,group)
@@ -71,8 +75,7 @@ export async function assess(group='real-v2') {
     if(!existsSync(path))continue
     const record=JSON.parse(readFileSync(path))
     if(!record.audio?.length)continue
-    const input={rubric:c.response_quality?.rubric||'车况须与用户要求一致',stateMatches:record.score.state,
-      turns:record.audio.map((t,i)=>({user:c.turns[i].user,asr:t.asr,calls:t.effective||t.calls,tools:t.tools,reply:t.reply}))}
+    const input=reviewInput(c,record)
     let evaluation
     for(let retry=0;retry<2;retry++){
       try{ evaluation=await judge(input);break }catch{evaluation={pass:false,error:'judge_unavailable'}}

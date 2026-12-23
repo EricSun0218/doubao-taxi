@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {open,invoke} from './support.mjs'
 import {Shift} from '../src/fares.mjs'
-import {tasks} from './trip-inputs.mjs'
 import {rails} from '../src/seats.mjs'
 
 test('The front rails are independent, reversible, bounded and support a short follow-up',async t=>{
@@ -14,9 +13,15 @@ test('The front rails are independent, reversible, bounded and support a short f
   assert.equal(position().driver,-2)
   assert.ok((await move('再往前一点','driver','forward')).ok)
   assert.equal(position().driver,-4)
+  const adjust=await move('再往后退两厘米就好','driver','backward',2)
+  assert.equal(position().driver,-2)
+  assert.equal(adjust.delta,2)
+  assert.match(adjust.content,/本次后移 2/)
+  assert.doesNotMatch(adjust.content,/前移/)
+  assert.match((await move('主驾座椅现在在哪','driver','query')).content,/相对初始位置前移 2/)
   assert.ok((await move('副驾座位往后挪点儿','passenger','backward')).ok)
-  assert.deepEqual(position(),{driver:-4,passenger:2})
-  assert.ok((await move('再往后十厘米','passenger','backward',10)).ok)
+  assert.deepEqual(position(),{driver:-2,passenger:2})
+  assert.match((await move('再往后十厘米','passenger','backward',10)).content,/本次后移 1 厘米/)
   assert.equal(position().passenger,rails.passenger[1])
   assert.match((await move('再往后挪','passenger','backward')).content,/限位/)
   assert.ok((await move('副驾往前二十厘米','passenger','forward',20)).ok)
@@ -29,35 +34,30 @@ test('The front rails are independent, reversible, bounded and support a short f
   assert.deepEqual(position(),{driver:0,passenger:0})
 })
 
-test('Wrong seats, direction, out-of-range values and ambiguous or cancelled moves do not change the car',async t=>{
+test('Unspecified and invalid seat, direction and distance or cancelled calls cannot move a seat',async t=>{
   const ride=await open(t)
   for(const [text,seat='driver',action='forward',distance=2] of [
-    ['别动主驾座椅'],['如果座椅往前会怎样'],['往前点'],['副驾往前一点'],['把主驾往后挪一下'],
-    ['后排座位往前移'],['主驾座椅往前挪','rearLeft'],['主驾座椅往前挪','driver','forward',-2],
+    ['往前点',''],['副驾往前一点','passenger','up'],['把主驾往后挪一下','driver','backward',0],
+    ['后排座位往前移','rear'],['主驾座椅往前挪','rearLeft'],['主驾座椅往前挪','driver','forward',-2],
     ['主驾座椅往前挪','driver','forward',21]
   ])assert.equal((await invoke(ride,'vehicle_seat_position',{seat,action,distance},text)).ok,false,text)
+  const old=ride.startTurn('主驾往后挪一下')
+  ride.startTurn('别动主驾座椅')
+  const late=await ride.batch([{name:'vehicle_seat_position',call_id:'rail',arguments:{seat:'driver',action:'backward'}}],old)
+  assert.equal(late[0].value.code,'stale_turn')
   assert.deepEqual(ride.snapshot().vehicle.seatPosition,{driver:0,passenger:0})
 })
 
-test('Both passenger-window cards require voice control of the visible front right pane',async t=>{
+test('Rear window commands leave the visible front passenger pane alone',async t=>{
   const shift=await Shift.open()
   t.after(()=>shift.close())
   const {ride}=shift
   shift.start()
   const cmd='vehicle_window_control'
-  for(const key of ['windows','quiet']){
-    shift.index=shift.fare.cards.indexOf(key)
-    const index=shift.index
-    assert.match(shift.snapshot().request,/副驾车窗/)
-    const [[name,args],...others]=tasks[key]
-    assert.equal(name,cmd)
-    assert.equal(args.window,'windowFR')
-    await ride.command('屏幕调整',[[cmd,args]],'tap')
-    await ride.command('后窗调整',[[cmd,{...args,window:'rear'}],...others])
-    assert.equal(shift.index,index)
-    assert.equal(shift.snapshot().checks[0].ok,false)
-    assert.equal(ride.snapshot().vehicle.windowFR,key==='windows'?15:0)
-    await ride.command(shift.snapshot().request,[[cmd,args]])
-    assert.equal(shift.index,index+1)
+  for(const [action,opening] of [['vent',15],['close',0]]){
+    await ride.command('副驾车窗',[[cmd,{window:'windowFR',action}]])
+    assert.equal(ride.snapshot().vehicle.windowFR,opening)
+    await ride.command('调整后窗',[[cmd,{window:'rear',action:opening?'close':'open'}]])
+    assert.equal(ride.snapshot().vehicle.windowFR,opening)
   }
 })

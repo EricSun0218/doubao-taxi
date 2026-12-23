@@ -50,18 +50,29 @@ test('Original 38 domain functions and all explicit action variants are exercise
     hit.add(name+':'+action)
   }
   for(const [action,args,status] of [
-    ['search',{query:'茉莉轻乳茶'},'selecting'],
+    ['view_menu',{},'menu'],
+    ['view_cart',{},'cart'],
     ['add_to_cart',{itemId:'latte'},'awaiting_confirm'],
     ['update_cart',{itemId:'latte',quantity:2},'cart_updated'],
     ['preview_order',{},'awaiting_confirm'],
-    ['confirm_order',{confirmed:true},'completed'],
-    ['cancel_order',{},'cancelled']
+    ['cancel_order',{},'cancelled'],
+    ['add_to_cart',{itemId:'latte',quantity:2},'awaiting_confirm'],
+    ['confirm_order',{},'completed']
   ]){
     const at=ride.journal.seq
-    const result=await invoke(ride,'flashbuy',{action,...args},action==='confirm_order'?'确认下单':'点单')
+    const before=ride.snapshot().flashbuy
+    if(action==='confirm_order')assert.ok(ride.currentQuote(ride.permission.id))
+    const text={cancel_order:'取消这单',confirm_order:'确认下单'}[action]||'点单'
+    const result=action==='confirm_order'?await invoke(ride,'respond_permission',{decision:'approve'},text):
+      action==='view_menu'?await invoke(ride,action,args,text):await invoke(ride,'flashbuy',{action,...args},text)
     assert.ok(result.ok,result.content)
     const cart=ride.snapshot().flashbuy
-    if(action==='update_cart'){
+    if(action==='view_menu'||action==='view_cart'){
+      assert.equal(result.status,status)
+      assert.deepEqual(cart,before)
+      if(action==='view_menu')assert.ok(result.items.some(p=>p.id==='latte'))
+      else assert.deepEqual(result.cart,[])
+    }else if(action==='update_cart'){
       const transitions=ride.journal.events.filter(e=>e.seq>at&&e.type==='state'&&e.delta.order).map(e=>e.delta.order)
       assert.deepEqual(transitions,[status,'awaiting_confirm'])
       assert.equal(cart.status,'awaiting_confirm')
@@ -69,14 +80,24 @@ test('Original 38 domain functions and all explicit action variants are exercise
       assert.equal(cart.preview.total,36)
       assert.equal(cart.order,null)
     }else assert.equal(cart.status,status)
-    hit.add('flashbuy:'+action)
+    if(cart.preview){
+      assert.ok(ride.currentQuote(result.quoteId))
+      assert.equal(result.total,cart.preview.total)
+    }else assert.equal(ride.permission,null)
+    hit.add(action==='view_menu'?action:'flashbuy:'+action)
   }
+  const submitted=ride.snapshot().flashbuy.order
+  assert.equal(submitted.total,36)
+  assert.equal((await invoke(ride,'respond_permission',{decision:'approve'},'确认下单')).code,'no_permission')
+  assert.equal((await invoke(ride,'flashbuy',{action:'cancel_order'},'取消这单')).ok,false)
+  assert.deepEqual(ride.snapshot().flashbuy.order,submitted)
   tools.add('flashbuy')
   const extra=['custom_skill_list','custom_skill_create','custom_skill_load']
   const def=definitions.slice(0,38)
   assert.equal(def.length,38)
   assert.deepEqual(def.filter(d=>!tools.has(d.name)).map(d=>d.name),extra)
   const all=def.flatMap(d=>(d.inputSchema.properties.action?.enum||[]).map(a=>d.name+':'+a))
+  all.push(definitions.find(t=>t.name==='view_menu').name)
   assert.equal(all.length,54)
   assert.deepEqual(all.filter(a=>!hit.has(a)),[])
 })
@@ -89,7 +110,8 @@ test('One native batch, independent failures, follow-up inherits rear not driver
   ])
   assert.deepEqual(results.map(x=>x.ok),[true,true,false])
   assert.equal(r.snapshot().navigation.status,'idle')
-  await invoke(r,'vehicle_temperature_control',{action:'decrease'},'再低一度')
+  assert.equal(r.cockpit().最近一次成功调温,'rear')
+  await invoke(r,'vehicle_temperature_control',{action:'decrease',zone:'rear'},'再低一度')
   const {vehicle:v,music:m}=r.snapshot()
   assert.deepEqual([v.rearTemp,v.acTemp,v.passengerTemp,m.volume],[23,25,25,3])
   assert.equal(r.modelRequests,0)
@@ -133,7 +155,10 @@ test('Four requests commit separately, four waypoints in order, read-only detour
   assert.ok((await invoke(ride,'navigation_route_query',{destination:'镇医院'},'先只查一下，不要改路线')).ok)
   assert.deepEqual(ride.snapshot().navigation,active)
   assert.equal(ride.preview.destination,'镇医院')
-  assert.equal((await invoke(ride,'navigation_start',{destination:'镇医院'},'先别导航')).code,'read_only')
+  const frozen=ride.startTurn('去镇医院')
+  ride.startTurn('先别导航')
+  const [{value}]=await ride.batch([{name:'navigation_start',call_id:'superseded',arguments:{destination:'镇医院'}}],frozen)
+  assert.equal(value.code,'stale_turn')
   assert.deepEqual(ride.snapshot().navigation,active)
   await invoke(ride,'navigation_set_route_strategy',{strategy:5},'切换路线偏好','tap')
   assert.match((await invoke(ride,'trip_status')).content,/不走高速/)
@@ -173,15 +198,21 @@ test('All 240 directed town trips use only registered streets',()=>{
   assert.equal(new Set(town.nodes.map((_,i)=>project(i))).size,town.nodes.length)
 })
 
-test('The voice surface cannot declare consent. The original simulator remains usable behind the grant',async t=>{
+test('The front end delegates cart preparation and directly decides whether to submit the current order',async t=>{
   const ride=await open(t)
   const schemas=ride.harness.schemas
   const action=tools=>tools.find(s=>s.name==='flashbuy').parameters.properties
-  const original=action(schemas),visible=action(voiceTools(schemas))
-  assert.ok(original.action.enum.includes('confirm_order'))
-  assert.equal(original.confirmed.type,'boolean')
-  assert.ok(!visible.action.enum.includes('confirm_order'))
-  assert.equal(visible.confirmed,undefined)
-  assert.doesNotMatch(visible.action.description,/confirm_order/)
-  assert.ok(voiceTools(schemas).some(t=>t.name==='respond_permission'))
+  const original=action(schemas),visible=voiceTools(schemas)
+  assert.ok(visible.some(t=>t.name==='view_menu'))
+  assert.ok(!original.action.enum.includes('confirm_order'))
+  for(const key of ['confirmed','query','category','address'])assert.ok(!Object.hasOwn(original,key))
+  assert.ok(!visible.some(t=>t.name==='flashbuy'))
+  for(const name of ['spawn_thinking','update_agent_task']){
+    const {parameters}=visible.find(t=>t.name===name)
+    assert.deepEqual(parameters.properties.access.enum.toSorted(),['local','web'])
+    assert.ok(!parameters.required.includes('access'))
+  }
+  const {parameters}=visible.find(t=>t.name==='respond_permission')
+  assert.deepEqual(parameters.required,['decision'])
+  assert.deepEqual(parameters.properties.decision.enum.toSorted(),['approve','deny'])
 })

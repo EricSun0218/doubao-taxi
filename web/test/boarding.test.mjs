@@ -4,33 +4,65 @@ import {readFile} from 'node:fs/promises'
 import {Vector3} from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {passengers,trip} from '../../backend/src/fares.mjs'
-import {choreography,passenger,passengerTicket} from '../src/boarding.mjs'
+import {boarding,choreography,passenger} from '../src/boarding.mjs'
 import {PoseStream} from '../src/motion.mjs'
 
-for(const [seat,person] of passengers.entries()){
-  test(person.name+' can request changes without moving the front passenger',()=>{
-    const people=passengers
-    const fare={...trip,...people[0]}
-    assert.equal(people[seat].seat,seat)
-    const names=new Set()
-    for(const [index,requester] of people.entries()){
-      const data={active:true,view:{departed:false},passengers,fare:{...fare,index,requester}}
-      assert.equal(passengerTicket(data).active,false)
-      data.view.departed=true
-      const shown=passengerTicket(data)
-      assert.equal(shown.fare.id,fare.id)
-      assert.equal(data.fare.name,fare.name)
-      assert.equal(shown.fare.name,requester.name)
-      names.add(shown.fare.name)
-      assert.equal(shown.fare.model,people.find(p=>p.name===shown.fare.name).model)
-    }
-    assert.deepEqual(names,new Set(passengers.map(f=>f.name)))
-  })
+async function model(name){
+  const bytes=await readFile(new URL('../../美术/模型/'+name+'.glb',import.meta.url))
+  // This headless check uses the actual seat and rider geometry without decoding dashboard images.
+  const loader=new GLTFLoader().register(()=>({name:'GeometryOnly',loadTexture:async()=>null}))
+  return (await loader.parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'')).scene
+}
 
+test('A continuous trip boards all three passengers once and restores their seats on reconnect',async t=>{
+  assert.deepEqual(Object.keys(trip).sort(),['destination','id','title'])
+  assert.deepEqual(passengers.map(p=>p.seat),[0,1,2])
+  assert.equal(new Set(passengers.map(p=>p.model)).size,3)
+  assert.equal(new Set(passengers.map(p=>p.name)).size,3)
+  const cab=await model('Cockpit'),models={},avatars={}
+  for(const p of passengers){
+    models[p.model]=await model(p.model)
+    avatars[p.model]='avatar-'+p.model
+  }
+  const prior=globalThis.document
+  t.after(()=>{if(prior)globalThis.document=prior;else delete globalThis.document})
+  globalThis.document={createElement:()=>({
+    style:{},setAttribute(){},append(...children){this.children=children},remove(){this.isConnected=false}
+  })}
+  const game=new EventTarget()
+  game.classList={add(){},remove(){}}
+  let notice,boarded=0
+  game.append=element=>{notice=element;notice.isConnected=true}
+  game.addEventListener('boarded',()=>boarded++)
+  const pickup=boarding(cab,models,avatars,undefined,game)
+  const session={id:'ride',passengers,fare:trip}
+  pickup.begin(session)
+  const seen=new Map()
+  for(let i=0;i<200;i++){
+    pickup.advance(.075,true,0)
+    if(notice?.isConnected){
+      const [avatar,caption]=notice.children
+      seen.set(avatar.src,caption.textContent)
+    }
+  }
+  assert.equal(boarded,1)
+  assert.equal(pickup.running,false)
+  assert.equal(notice.isConnected,false)
+  assert.deepEqual([...seen.keys()],passengers.map(p=>avatars[p.model]))
+  for(const p of passengers)assert.ok(seen.get(avatars[p.model]).includes(p.name))
+  const seats=()=>passengers.map(p=>cab.getObjectByName('Passenger_'+p.model)?.parent.name)
+  const expected=['Seat_Passenger','Seat_RearLeft','Seat_RearRight']
+  assert.deepEqual(seats(),expected)
+  pickup.reset()
+  assert.deepEqual(seats(),[undefined,undefined,undefined])
+  pickup.begin({...session,resumed:true})
+  assert.deepEqual(seats(),expected)
+  assert.equal(pickup.running,false)
+  assert.equal(boarded,1)
+})
+for(const person of passengers){
   test(person.model+' clears the glass, pulls the door and settles into the seat',async()=>{
-    const bytes=await readFile(new URL('../../美术/模型/'+person.model+'.glb',import.meta.url))
-    const {scene}=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'')
-    const actor=passenger(scene,person.model)
+    const actor=passenger(await model(person.model),person.model)
     const part=name=>actor.root.getObjectByName(name)
     const head=part('Head'),vertices=head.geometry.getAttribute('position')
     const q=new Vector3()

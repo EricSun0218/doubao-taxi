@@ -24,7 +24,7 @@ export function safeArgs(args) {
   const out={}
   for(const [k,v] of Object.entries(args||{})){
     if(typeof v==='number' || typeof v==='boolean')out[k]=v
-    else if(['action','zone','mode','window','seat','part','target','light','source','kind','decision','viewMode','broadcastMode'].includes(k)
+    else if(['action','access','zone','mode','window','seat','part','target','light','source','kind','decision','viewMode','broadcastMode'].includes(k)
         && typeof v==='string' && /^[a-zA-Z_]{1,30}$/.test(v) && !protectedText(v))out[k]=v
     else if(k==='waypoints'&&Array.isArray(v))out.count=v.length
   }
@@ -39,9 +39,9 @@ export class Journal extends EventEmitter {
   record(type,details={}) {
     // Never evict the starting projection: replay requires an unbroken sequence.
     const sanitized=structuredClone(details)
-    if(sanitized.goal&&Object.hasOwn(sanitized.goal,'food')){
-      sanitized.goal.appliesPreference=!!sanitized.goal.food
-      delete sanitized.goal.food
+    if(sanitized.goal){
+      delete sanitized.goal.requiredFeatures
+      delete sanitized.goal.excludedFeatures
     }
     const e={...sanitized,seq:++this.seq,ms:Math.round(performance.now()-this.start),type}
     this.events.push(e)

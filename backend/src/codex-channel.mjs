@@ -1,28 +1,33 @@
 import {CodexExecutor} from './codex-executor.mjs'
 import {EventEmitter} from 'node:events'
 import {CodexRPC,endpointError} from './codex-rpc.mjs'
+import {speakerPolicy} from './contracts.mjs'
 
 export const validVoices=Object.freeze(['juniper','cove'])
 let lease=null
-let testUsed=false
-export function admission({interactive=false,env=process.env}={}){
+let testWindow
+export function admission({interactive=false,env=process.env,session}={}){
   if(env.TAXI_NO_SPEECH==='1')throw Error('speech_unavailable')
   if(interactive)return {interactive:true}
   const seconds=Number(env.TAXI_CODEX_TEST_SECONDS)
-  if(!Number.isSafeInteger(seconds)||seconds<10||seconds*1000>2147483647||testUsed)throw Error('codex_test_budget')
+  if(!Number.isSafeInteger(seconds)||seconds<10||seconds*1000>2147483647)throw Error('codex_test_budget')
+  if(testWindow&&(!session||testWindow.session!==session||performance.now()>=testWindow.until))throw Error('codex_test_budget')
   return {seconds,interactive:false}
 }
-export const cabinRole='你是青湾出租车中的中文车载语音助手。司机对你说话，乘客只显示文字。开麦时等司机先说或等游戏发来可播报内容。'+
-  '每次听到车控、导航、音乐、天气、车况、点单、游戏邮件、发简历、助手设置、记忆、时间、提醒、清单、手册、回顾、简讯、休眠和查店请求，都立即委托给后台查证或操作。忠实传递司机原话。不要自己猜测结果。'+
-  '听懂后可以立即自然接话，同时处理。规划或重规划路线时先简短说明要做什么，同一轮直接执行，不等第二次确认。'+
-  '不要把计划说成完成。结果只依据回执，多项一起简要说清，规划成功优先报距离和预计时间。闲聊直接回应。保护隐私，不透露内部信息。'
+export const cabinRole='你是青湾出租车中的中文车载语音助手。与司机直接对话。开麦时等司机先说。'+speakerPolicy+
+  '闲聊直接回应。模拟座舱可操作车内设备、导航和音乐，处理虚构招聘邮件与简历、外卖、提醒、记忆和清单，也能应要求查公开资料。操作和查证通过工具完成。不要把未来的打算当作现在的指令。'+
+  '需要查询或操作时交给工具处理，包含追问、改口和确认。等司机讲完，转达本轮完整要求和限制。司机答应你刚才的提议时，带上你提议的操作和对象。编号、状态字段和进度只供理解，不读出来。收到结果就结束委托，不重复执行。只凭成功回执说明操作已完成，区分受理和完成。工作进度表示正在办理，已经回应过就等最终回执，不能把等待说成未找到、没完成或失败。没有执行结果就根据上下文回答或澄清，不宣称已操作。'+
+  '邮箱、附件和已提交的工作以模拟系统状态为准。邮件的阅读、拟稿、修改、投递都使用模拟邮箱工具完成，不在口头代写或假定已发送。已知车况只供理解。车辆、音乐、路线、天气等动态状态每次问起都用工具查询，按本轮结果回答。待转达的消息随本轮正常答复简短提醒，不单独开口。超出范围就说明限制和可用选项，不承诺、不代选。信息不全只问还缺什么。等待回执时不猜测结果。'+
+  '路线条件齐全就直接执行。司机说的沿途和多走多久是开车绕行时间，不要解读成步行。忠实保留条件和单位。'+
+  '用司机平时说的话，讲清查到的事实和已发生的变化。可以结合这些事实顺便提议，区分提议和执行结果。不讲内部流程或技术术语。多项一起简要说清，规划成功优先报距离和预计时间。保护隐私。'
 export function toolList(schemas){
   return schemas.map(({name,description,parameters})=>({type:'function',name,description,inputSchema:parameters,deferLoading:false}))
 }
 export class CodexChannel extends EventEmitter{
-  constructor({interactive=false,rpc=new CodexRPC(),peer,worker}={}){
+  constructor({interactive=false,rpc=new CodexRPC(),peer,worker,session}={}){
     super()
     this.interactive=interactive
+    this.session=session
     this.rpc=rpc
     this.peer=peer
     this.worker=worker
@@ -31,7 +36,6 @@ export class CodexChannel extends EventEmitter{
     if(this.closing)throw Error('codex_disconnected')
     const bounds=admission(this)
     if(lease)throw Error('codex_busy')
-    if(!bounds.interactive)testUsed=true
     lease=this
     const {rpc}=this
     const ready=Promise.withResolvers()
@@ -51,6 +55,12 @@ export class CodexChannel extends EventEmitter{
     }
     this.stop=stop
     this.timer=setTimeout(()=>stop('codex_timeout','connect_timeout'),36000)
+    // A microphone restart or a different voice creates a new peer, not a
+    // new test session. Startup and reconnection consume the same deadline.
+    if(!bounds.interactive){
+      testWindow??={session:this.session,until:this.started+bounds.seconds*1000}
+      this.limit=setTimeout(()=>stop('codex_idle','test_budget'),testWindow.until-this.started)
+    }
     try{
       if(!this.peer){
         const {VoicePeer}=await import('../../web/live/peer.mjs')
@@ -95,7 +105,6 @@ export class CodexChannel extends EventEmitter{
         realtimeStartInstructions:'只接收驾驶员的虚构车载请求。由客户端执行，不要操作或回答。',
         realtimeEndInstructions:'本次通话结束，不再执行任何动作。'}
       rpc.requested=true
-      if(!bounds.interactive)this.limit=setTimeout(()=>stop('codex_idle','test_budget'),bounds.seconds*1000)
       await stage(Promise.all([rpc.realtime('start',start),ready.promise]))
       if(this.closing)throw Error('codex_disconnected')
       this.connected=true

@@ -3,24 +3,25 @@ import assert from 'node:assert/strict'
 import {Conversation} from '../src/conversation.mjs'
 import {steeringDegrees,wrap} from '../src/motion.mjs'
 
-test('Only final lines are kept in speech order, including proactive speech and late ASR edits',()=>{
+test('A reminder belongs to its reply and late ASR edits and task results preserve speech order',()=>{
   const c=new Conversation()
   const turns=c.turns
   assert.match(c.body(),/这趟还没/)
-  c.reply({announcement:true,text:'路上有什么新鲜事吗？'})
   c.hear({turn:1,text:'我刚才……'})
-  c.hear({turn:1,text:'我刚才看到两只鸟。',revised:true})
+  c.hear({turn:1,text:'我刚才投的简历有消息吗？',revised:true})
   c.reply({turn:1,text:'那么',playingOut:true})
   c.reply({turn:1,text:'',pending:true})
-  c.reply({turn:1,text:'两只一起飞吗？'})
-  c.reply({turn:1,announcement:true,text:'到公园这边了。'})
-  assert.equal(c.messages.length,4)
-  assert.deepEqual(turns.get(1),{input:'我刚才看到两只鸟。',response:'两只一起飞吗？'})
-  assert.match(c.body(),/新鲜事.*两只鸟.*一起飞.*公园/)
+  const response='还没收到回复，倒是有封新的招聘邮件，邀请你发简历。'
+  c.reply({turn:1,text:response})
+  assert.equal(c.messages.length,2)
+  c.reply({turn:1,announcement:true,text:'查到离公园最近的打印店了。'})
+  assert.equal(c.messages.length,3)
+  assert.deepEqual(turns.get(1),{input:'我刚才投的简历有消息吗？',response})
+  assert.match(c.body(),/投的简历.*招聘邮件.*公园/)
   assert.doesNotMatch(c.body(),/刚才……|那么/)
   c.clear()
   assert.equal(turns.size,0)
-  assert.doesNotMatch(c.body(),/公园|两只鸟/)
+  assert.doesNotMatch(c.body(),/公园|招聘邮件|简历/)
 })
 
 test('Transcript and assistant text are escaped and protected revisions replace tentative input',()=>{

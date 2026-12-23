@@ -32,7 +32,7 @@ test('A fresh checkout uses a local controlled intervention and cannot select fi
     {zone:'driver',distraction:'none',delta:1,a:{modelCalls:0,pass:true},b:{modelCalls:0,pass:true}}]}))
   assert.equal(result.changes.length,1)
   worker.emit('message',{result:{...result,n:2,ok:true}})
-  assert.match(html(),/继承上次成功温区/)
+  assert.match(html(),/显式指定上次成功温区/)
   assert.doesNotMatch(html(),/历史语音|真实语音/)
   assert.ok(!existsSync(join(evidenceRoot,id)))
   await desk.close()

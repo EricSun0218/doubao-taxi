@@ -19,7 +19,7 @@ const load=name=>JSON.parse(readFileSync(join(records,name+'.json'),'utf8'))
 
 function run(entry,id,...args){
   const result=spawnSync(process.execPath,[entry,...(id?[id,...args]:[])],{cwd:web,encoding:'utf8',
-    windowsHide:true,timeout:240000,maxBuffer:2*1024*1024,stdio:['ignore','inherit','inherit']})
+    windowsHide:true,timeout:entry==='test/continuous.mjs'?600000:240000,maxBuffer:2*1024*1024,stdio:['ignore','inherit','inherit']})
   if(result.status!==0)throw Error('command_failed: '+entry)
   return id?load(id):true
 }
@@ -58,7 +58,7 @@ export async function verifyLocal({runtimeOnly=false}={}){
     report.clientBuild=clientBuild()
     report.backend=suite(['test/*.test.mjs'])
     report.client=suite(['test/*.test.mjs'],web)
-    report.vendor=suite(['vendor/qaa/server/test/*.test.mjs','vendor/qaa/examples/smart-cockpit/service/test/*.test.mjs','vendor/qaa/examples/smart-cockpit/client/test/*.test.mjs'])
+    report.vendor=suite(['vendor/qaa/server/test/*.test.mjs','vendor/qaa/examples/smart-cockpit/service/test/*.test.mjs','vendor/qaa/examples/smart-cockpit/client/test/*.test.mjs','vendor/qaa/examples/smart-cockpit/agent/test/*.test.mjs'])
     report.execution=summary(await replayCorpus())
     report.direct=summary(await replayCorpus(surfaces))
     const {outcome}=await experiment()
@@ -77,17 +77,22 @@ export async function verifyLocal({runtimeOnly=false}={}){
     const uplink=run('test/uplink.mjs','uplink-'+id)
     const game=run('test/continuous.mjs','continuous-'+id,'0')
     const alt=run('test/continuous.mjs','continuous-'+id+'-alt','1')
-    report.media={ok:uplink.passed,sent:uplink.toneFrames,during:uplink.receivedDuringBlock,
+    const cabin=run('test/experience.mjs','dialogue-'+id)
+    const chat=run('test/initiative.mjs','initiative-'+id)
+    report.cabin={ok:cabin.passed,views:cabin.shots.length,sizes:cabin.viewports.length}
+    report.conversation={ok:chat.passed&&chat.wallClock,busyMail:chat.busyMail,idleMail:chat.idleMail,
+      quietWindowMs:chat.quietWindowMs,mail:chat.mail}
+    report.media={ok:uplink.passed,openingFrames:uplink.openingFrames,sent:uplink.toneFrames,during:uplink.receivedDuringBlock,
       blockMs:uplink.blockMs,rendered:uplink.output['playback.audible'],finished:uplink.output['playback.finish'],
       playoutBlockMs:uplink.playoutBlockMs,muted:uplink.muted}
     const runs=[game,alt]
-    const distinct=game.cards.seen.filter((s,i)=>s!==alt.cards.seen[i]).length
-    report.game={ok:runs.every(g=>g.passed&&g.cards.seen.length===11&&g.orders.length===1&&g.cards.departed===1&&g.cards.started===1)&&distinct===11,
-      orders:game.orders.length,cards:game.cards.seen.length,variants:new Set(runs.map(g=>g.variant)).size,
-      max:Math.max(...runs.map(g=>g.cards.max)),early:game.cards.early+alt.cards.early,departed:game.cards.departed,
+    report.game={ok:runs.every(g=>g.passed&&g.activity.departed===1&&g.activity.started===1&&g.restart.departed&&
+        g.destination.afterMeters>g.destination.stationMeters&&!g.destination.parked)&&new Set(runs.map(g=>g.tool)).size===2,
+      runs:runs.length,variants:new Set(runs.map(g=>g.variant)).size,departed:runs.every(g=>g.activity.departed===1),
       erased:runs.every(g=>g.memoryErased&&g.summariesErased)}
-    report.ok=runtimePassed&&report.media.ok&&report.game.ok&&report.game.erased&&report.game.cards===11&&
-      report.game.variants===2&&[uplink,...runs].every(s=>s.build===build&&s.clientBuild===report.clientBuild)
+    report.ok=runtimePassed&&report.media.ok&&report.game.ok&&report.game.erased&&report.game.runs===2&&
+      report.game.variants===2&&report.cabin.ok&&report.conversation.ok&&
+      [uplink,...runs,cabin,chat].every(s=>s.build===build&&s.clientBuild===report.clientBuild)
     return report
   }finally{
     if(!runtimeOnly)report.samples=samples()

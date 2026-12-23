@@ -4,6 +4,8 @@ import {once} from 'node:events'
 import {setTimeout as wait} from 'node:timers/promises'
 import WebSocket from 'ws'
 import {serve} from '../src/server.mjs'
+import {personas} from '../src/contracts.mjs'
+import {memoryFrontend} from '../vendor/qaa/server/src/memory/frontend.mjs'
 import {invoke} from './support.mjs'
 
 async function session(t){
@@ -29,6 +31,36 @@ async function session(t){
   const local=server.sessions.get(resume)
   return {send,take,local,ride:local.ride}
 }
+
+test('One preference follows a driver through corrections, vehicle actions, style and voice changes and deletion',async t=>{
+  const {local:{voice},ride,send,take}=await session(t)
+  const memory=(change,request)=>invoke(ride,'memory',{document:'memory',...change},request)
+  const sport='我最喜欢的运动是羽毛球'
+  assert.ok((await memory({action:'append',content:sport},'帮我记住，'+sport)).ok)
+  assert.equal((await take('details')).memories[0].content,sport)
+  assert.match(voice.voiceContext().instructions,/羽毛球/)
+  assert.ok((await memory({action:'replace',old_text:'羽毛球',new_text:'游泳'},'刚说错了，我最喜欢的是游泳，改一下')).ok)
+  const {memories:[line]}=await take('details')
+  assert.equal(line.content,'我最喜欢的运动是游泳')
+  assert.ok((await invoke(ride,'vehicle_window_control',{action:'vent',window:'windowFR'},'副驾的窗户透透气')).ok)
+  const before=ride.snapshot().vehicle.windowFR
+  for(const provider of ['codex-live','doubao-seeduplex']){
+    for(const persona of Object.keys(personas)){
+      await voice.configure({provider,persona})
+      const {instructions}=voice.voiceContext()
+      assert.ok(instructions.includes(memoryFrontend.instructions))
+      assert.match(instructions,/游泳/)
+      assert.doesNotMatch(instructions,/羽毛球/)
+      assert.equal(ride.snapshot().vehicle.windowFR,before)
+    }
+  }
+  assert.match((await memory({action:'read'},'我最喜欢的运动是什么')).content,/游泳/)
+  send({type:'tap',kind:'forgetMemoryItem',scope:line.scope,revision:line.revision,lineIndex:line.lineIndex})
+  assert.ok((await take('tap.result')).ok)
+  assert.deepEqual((await take('details')).memories,[])
+  assert.doesNotMatch((await memory({action:'read'},'我最喜欢的运动是什么')).content,/羽毛球|游泳/)
+  assert.doesNotMatch(voice.voiceContext().instructions+JSON.stringify(ride.journal.events),/羽毛球|游泳/)
+})
 
 test('Screen edits use the displayed revision and exact visible line, preserve comments and isolate drivers',async t=>{
   const {take,send,local,ride}=await session(t)
@@ -82,7 +114,7 @@ test('Foreground search projects one start and one terminal event with candidate
   const station=await lookup('青湾站')
   assert.equal(station.status,'place_results_ready')
   assert.equal(station.places[0].name,'青湾站')
-  assert.ok((await invoke(ride,'navigation_start',{destination:'第一个'},'去第一个')).ok)
+  assert.ok((await invoke(ride,'navigation_start',{destination:station.places[0].name},'去第一个')).ok)
   assert.equal(ride.placeSearch,null)
   while((await take('activity')).activity.status!=='navigation_started'){}
   const empty=await lookup('游戏内不存在的测试店')

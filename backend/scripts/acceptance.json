@@ -1,9 +1,9 @@
 {
-  "jd": ["jd-v8", "jd-v8-consent", "jd-v8-final", "jd-release"],
-  "journeys": ["game-v8", "game-release"],
-  "zones": ["zones-v8", "zones-release", "zones-echo"],
-  "benchmark": ["short-release", "long-release"],
+  "jd": ["jd-v8", "jd-v8-consent", "jd-v8-final", "jd-release-sim"],
+  "journeys": ["game-v8", "game-release-sim"],
+  "zones": ["zones-v8", "zones-release-sim", "zones-echo"],
+  "benchmark": ["short-release-sim", "long-release-sim"],
   "regression": ["probe-release-weekend", "probe-release-airport"],
-  "judge": "short-release",
+  "judge": "short-release-sim",
   "history": ["real-v2", "short-v3", "short-v4", "short-v8"]
 }

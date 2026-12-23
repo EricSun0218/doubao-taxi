@@ -31,7 +31,7 @@ function casesFor({mode,policy},set=mode==='text'?undefined:holdout){
 }
 const scripts=holdout.map(brief)
 export const catalog={domains,zones,scenarios:scripts,validation:validation.map(({id,domain})=>({id,domain})),drivers:variants.map(brief),development:dev.length,
-  versions:Object.keys(versions),production:productionVersion,model:currentModel(),arms,rubric,languageRubric}
+  versions:Object.keys(versions),simulated:Object.keys(versions).filter(v=>versions[v].simulated),production:productionVersion,model:currentModel(),arms,rubric,languageRubric}
 
 export function planFor(input,{archive=false,replayPolicy,lineage}={}){
   const {mode,arms:order,version,metric,ids,target,agent=false,judge:blind=false}=input||{}

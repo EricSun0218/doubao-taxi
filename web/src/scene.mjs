@@ -228,8 +228,7 @@ export async function scene({canvas,data,ready,choose,fail}){
     }
   }
   requestAnimationFrame(update)
-  return {avatars,map,stats,snap,
-    get departed(){return departed},
+  return {map,stats,snap,
     drawMap:(ctx,p)=>drawMap(ctx,map,p),
     pose:p=>{pickup.begin(data);poses.add(p)},
     reset:()=>{snap();pickup.reset();departed=false;prior=null;poses.reset();turn=lookX=lookY=lean=0;dirty=true},

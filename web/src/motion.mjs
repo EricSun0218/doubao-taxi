@@ -75,12 +75,7 @@ export function loopPath(lane,closed=true){
   }
   return {length,sample,locate}
 }
-export function level(x){
-  if(x==='vent')return .15
-  if(x==='tilt')return .075
-  return x===1?1:clamp((Number(x)||0)/100,0,1)
-}
-export const strategyLabels={0:'智能推荐',2:'时间优先',4:'躲避拥堵',5:'不走高速',11:'少收费',13:'高速优先',14:'大路优先'}
+export {level,strategyLabels} from '../../backend/src/cabin.mjs'
 export function maneuver(route,pose){
   if(!route?.length||pose.remaining<=3)return {dir:'end',distance:Math.ceil(pose.remaining)}
   let nearest=Infinity,index=0,length=0,best=Infinity

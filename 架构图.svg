@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1120" viewBox="0 0 1680 1120" role="img" aria-labelledby="voice-title voice-desc" font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, Arial, sans-serif">
+<title id="voice-title">豆包实时语音架构</title>
+<desc id="voice-desc">前台在同一轮对话里可以多次调用工具，直接处理座舱操作。复杂目标交给后台主代理，由它决定是否启动多个独立子代理。子代理只回报主代理，主代理汇总后交前台。前台先回应再委托，后台通过原调用返回结果。新邮件和到期提醒只加入对话上下文。司机开口后，前台在合适的回答里顺带提起，也可按要求读信。所有答复由当前实时语音模型生成。</desc>
+<defs>
+<style>
+:root{--paper:#F7F8FC;--taxi:#FFCC51;--ink:#152842;--text:#455A72;--brand:#243656;--muted:#586A84;--frontPanel:#E5F7F3;--frontBorder:#B2E3D9;--workPanel:#EDEFFF;--workBorder:#C9D0F7;--surface:#FFFFFF;--stroke:#D5DDEB;--wavePanel:#255065;--waveform:#7FEAD5;--voiceSubtitle:#89E7D6;--voiceRule:#3A5874;--bullet:#7FEAD5;--voiceCopy:#D9E8F8;--teal:#00776E;--tealLine:#A6DACE;--tealIcon:#D6F5ED;--tealRule:#D9EAE6;--violet:#4755B5;--violetLine:#B8C3F5;--violetIcon:#E4E9FF;--rail:#E4EBF6}
+@media(prefers-color-scheme:dark){:root{--paper:#0F1422;--taxi:#FFCC51;--ink:#E8EFFC;--text:#B9C9E0;--brand:#CEDAF3;--muted:#ADBED9;--frontPanel:#122F32;--frontBorder:#23534F;--workPanel:#1E2443;--workBorder:#394477;--surface:#191F32;--stroke:#3C4963;--wavePanel:#254961;--waveform:#80EFD6;--voiceSubtitle:#7FEAD5;--voiceRule:#3A5874;--bullet:#80EFD6;--voiceCopy:#D9E8F8;--teal:#6EE6CB;--tealLine:#376763;--tealIcon:#193F3D;--tealRule:#344B55;--violet:#ABB6FF;--violetLine:#445586;--violetIcon:#29345A;--rail:#233149}}
+</style>
+<linearGradient id="ink" x2=".4" y2="1"><stop stop-color="#182949"/><stop offset="1" stop-color="#11213C"/></linearGradient>
+</defs>
+<rect width="100%" height="100%" fill="var(--paper)"/>
+<g id="header" aria-label="豆包实时语音架构">
+<rect x="56" y="35" width="64" height="64" rx="16" fill="var(--taxi)" />
+<g transform="translate(67 46) scale(1.75)">
+<path d="M3 11 L5 6 Q5.4 5 7 5 H17 Q18.6 5 19 6 L21 11 M3 11 H21 Q22 11 22 13 V18 H2 V13 Q2 11 3 11 Z M5 18 V20 H3 V18 M21 18 V20 H19 V18 M5 14 H7 M17 14 H19 M10 5 V3 H14 V5 M10 15 H14" fill="none" stroke="#152842" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" />
+</g>
+<text x="143" y="69" font-size="39" font-weight="700" fill="var(--ink)" text-anchor="start">豆包实时语音架构</text>
+<text x="144" y="103" font-size="20" font-weight="400" fill="var(--text)" text-anchor="start">只有前台实时模型决定说什么。后台主代理处理复杂工作，自行决定如何并行。</text>
+<text x="1624" y="71" font-size="25" font-weight="700" fill="var(--brand)" text-anchor="end">doubao-taxi</text>
+</g>
+<rect x="406" y="139" width="1218" height="334" rx="22" fill="var(--frontPanel)" stroke="var(--frontBorder)" stroke-width="1.5" />
+<rect x="406" y="497" width="1218" height="366" rx="22" fill="var(--workPanel)" stroke="var(--workBorder)" stroke-width="1.5" />
+<g id="driver" aria-label="玩家与浏览器">
+<rect x="56" y="139" width="318" height="91" rx="16" fill="var(--surface)" stroke="var(--stroke)" stroke-width="1.5" />
+<g transform="translate(78 168) scale(1.3333)">
+<path d="M4 4 H20 Q22 4 22 6 V16 Q22 18 20 18 H4 Q2 18 2 16 V6 Q2 4 4 4 Z M12 18 V21 M7 21 H17 M5 12 L7 9 L10 14 L14 7 L17 12 H19" fill="none" stroke="var(--text)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" />
+</g>
+<text x="126" y="178" font-size="23" font-weight="700" fill="var(--ink)" text-anchor="start">司机 · 浏览器</text>
+<text x="126" y="207" font-size="17" font-weight="400" fill="var(--text)" text-anchor="start">麦克风采集与流式播放</text>
+<path d="M79 231 L79 299" fill="none" stroke="var(--text)" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" />
+<path transform="translate(79 300) rotate(180) scale(1.25)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--text)"/>
+<text x="96" y="272" font-size="17" font-weight="600" fill="var(--text)" text-anchor="start">16 kHz 输入</text>
+<path d="M229 239 L229 306" fill="none" stroke="var(--text)" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" />
+<path transform="translate(229 237) rotate(0) scale(1.25)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--text)"/>
+<text x="245" y="272" font-size="17" font-weight="600" fill="var(--text)" text-anchor="start">24 kHz 输出</text>
+</g>
+<g id="doubao" aria-label="豆包实时语音会话">
+<rect x="56" y="307" width="318" height="556" rx="21" fill="url(#ink)" />
+<rect x="83" y="337" width="53" height="53" rx="14" fill="var(--wavePanel)" />
+<g transform="translate(94 348) scale(1.2917)">
+<path d="M2 10 V14 M6 6 V18 M10 3 V21 M14 8 V16 M18 5 V19 M22 10 V14" fill="none" stroke="var(--waveform)" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" />
+</g>
+<text x="83" y="437" font-size="32" font-weight="700" fill="#FFFFFF" text-anchor="start">豆包实时语音</text>
+<text x="84" y="473" font-size="21" font-weight="600" fill="var(--voiceSubtitle)" text-anchor="start">SeedDuplex  ·  前台</text>
+<path d="M83 504 L347 504" fill="none" stroke="var(--voiceRule)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+<circle cx="89" cy="546" r="4.5" fill="var(--bullet)"/>
+<text x="106" y="554" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="start">理解对话</text>
+<text x="106" y="589" font-size="18" font-weight="400" fill="var(--voiceCopy)" text-anchor="start">结合车况、追问和改口</text>
+<circle cx="89" cy="657" r="4.5" fill="var(--bullet)"/>
+<text x="106" y="665" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="start">决定下一步</text>
+<text x="106" y="700" font-size="18" font-weight="400" fill="var(--voiceCopy)" text-anchor="start">直接回答、调用或委托</text>
+<circle cx="89" cy="768" r="4.5" fill="var(--bullet)"/>
+<text x="106" y="776" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="start">统一回复</text>
+<text x="106" y="811" font-size="18" font-weight="400" fill="var(--voiceCopy)" text-anchor="start">根据事实接话，允许插话</text>
+</g>
+<g id="foreground" aria-label="前台工具直调与同步返回">
+<rect x="436" y="163" width="97" height="46" rx="23" fill="#00776E" />
+<text x="484.5" y="193.81" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle">前台</text>
+<text x="552" y="197" font-size="28" font-weight="700" fill="var(--ink)" text-anchor="start">一轮可多次调用工具</text>
+<text x="1591" y="194" font-size="19" font-weight="600" fill="var(--teal)" text-anchor="end">独立操作可以并行，也能根据结果继续调用</text>
+<rect x="680" y="235" width="363" height="206" rx="17" fill="var(--surface)" stroke="var(--tealLine)" stroke-width="1.7" />
+<rect x="703" y="259" width="54" height="54" rx="14" fill="var(--tealIcon)" />
+<g transform="translate(715 271) scale(1.25)">
+<path d="M15 6 L19 2 Q12 1 11 8 L3 16 Q0 19 3 21 Q5 23 8 20 L16 12 Q23 11 22 5 L18 9 Z" fill="none" stroke="var(--teal)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" />
+</g>
+<text x="773" y="284" font-size="25" font-weight="700" fill="var(--ink)" text-anchor="start">座舱工具</text>
+<text x="773" y="312" font-size="17" font-weight="600" fill="var(--teal)" text-anchor="start">DSH Tools</text>
+<path d="M705 337 L1017 337" fill="none" stroke="var(--tealRule)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.2" />
+<text x="706" y="374" font-size="20" font-weight="400" fill="var(--text)" text-anchor="start">校验参数、权限和所属轮次</text>
+<text x="706" y="409" font-size="20" font-weight="400" fill="var(--text)" text-anchor="start">执行操作并返回真实结果</text>
+<rect x="1233" y="235" width="360" height="206" rx="17" fill="var(--surface)" stroke="var(--tealLine)" stroke-width="1.7" />
+<rect x="1256" y="259" width="54" height="54" rx="14" fill="var(--tealIcon)" />
+<g transform="translate(1268 271) scale(1.25)">
+<path d="M3 11 L5 6 Q5.4 5 7 5 H17 Q18.6 5 19 6 L21 11 M3 11 H21 Q22 11 22 13 V18 H2 V13 Q2 11 3 11 Z M5 18 V20 H3 V18 M21 18 V20 H19 V18 M5 14 H7 M17 14 H19 M10 5 V3 H14 V5 M10 15 H14" fill="none" stroke="var(--teal)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" />
+</g>
+<text x="1326" y="284" font-size="25" font-weight="700" fill="var(--ink)" text-anchor="start">模拟座舱</text>
+<text x="1326" y="312" font-size="17" font-weight="600" fill="var(--teal)" text-anchor="start">CockpitService</text>
+<path d="M1258 337 L1567 337" fill="none" stroke="var(--tealRule)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.2" />
+<text x="1258" y="374" font-size="20" font-weight="400" fill="var(--text)" text-anchor="start">读取或更新模拟车况</text>
+<text x="1258" y="409" font-size="20" font-weight="400" fill="var(--text)" text-anchor="start">把变化同步到座舱画面</text>
+<text x="526" y="305" font-size="23" font-weight="700" fill="var(--teal)" text-anchor="middle">调用工具</text>
+<path d="M374 333 L672 333" fill="none" stroke="var(--teal)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.8" />
+<path transform="translate(673 333) rotate(90) scale(1.375)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--teal)"/>
+<text x="527" y="396" font-size="18" font-weight="600" fill="var(--teal)" text-anchor="middle">返回执行结果</text>
+<path d="M680 418 L382 418" fill="none" stroke="var(--teal)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.2" />
+<path transform="translate(381 418) rotate(270) scale(1.375)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--teal)"/>
+<text x="1138" y="292" font-size="20" font-weight="700" fill="var(--teal)" text-anchor="middle">执行操作</text>
+<path d="M1043 314 L1225 314" fill="none" stroke="var(--teal)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5" />
+<path transform="translate(1226 314) rotate(90) scale(1.375)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--teal)"/>
+<text x="1138" y="375" font-size="19" font-weight="600" fill="var(--teal)" text-anchor="middle">状态回执</text>
+<path d="M1233 396 L1051 396" fill="none" stroke="var(--teal)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" />
+<path transform="translate(1050 396) rotate(270) scale(1.375)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--teal)"/>
+</g>
+<g id="background" aria-label="后台主代理自主决策与并行委托">
+<rect x="436" y="521" width="97" height="46" rx="23" fill="#4755B5" />
+<text x="484.5" y="551.81" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle">后台</text>
+<text x="552" y="555" font-size="28" font-weight="700" fill="var(--ink)" text-anchor="start">主代理自主规划</text>
+<text x="1591" y="552" font-size="19" font-weight="600" fill="var(--violet)" text-anchor="end">工作进行时，司机可以继续聊天、补充要求或取消</text>
+<rect x="680" y="593" width="363" height="175" rx="17" fill="var(--surface)" stroke="var(--violetLine)" stroke-width="1.7" />
+<rect x="703" y="613" width="54" height="54" rx="14" fill="var(--violetIcon)" />
+<g transform="translate(715 625) scale(1.25)">
+<path d="M8 5 H16 Q21 5 21 9 Q21 13 16 13 H8 Q3 13 3 17 Q3 21 8 21 H16 M3 5 A2.5 2.5 0 1 0 8 5 A2.5 2.5 0 1 0 3 5 M16 21 L14 18 M16 21 L13 23" fill="none" stroke="var(--violet)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" />
+</g>
+<text x="773" y="638" font-size="25" font-weight="700" fill="var(--ink)" text-anchor="start">主代理</text>
+<text x="773" y="666" font-size="17" font-weight="600" fill="var(--violet)" text-anchor="start">DeepSeek</text>
+<text x="705" y="708" font-size="20" font-weight="400" fill="var(--text)" text-anchor="start">自行处理或并行分派</text>
+<text x="705" y="742" font-size="20" font-weight="400" fill="var(--text)" text-anchor="start">核对依据并汇总结果</text>
+<rect x="1249" y="577" width="344" height="175" rx="17" fill="var(--violetIcon)" stroke="var(--violetLine)" stroke-width="1.2"/>
+<rect x="1241" y="585" width="344" height="175" rx="17" fill="var(--violetIcon)" stroke="var(--violetLine)" stroke-width="1.2"/>
+<rect x="1233" y="593" width="344" height="175" rx="17" fill="var(--surface)" stroke="var(--violetLine)" stroke-width="1.7" />
+<rect x="1256" y="613" width="54" height="54" rx="14" fill="var(--violetIcon)" />
+<g transform="translate(1268 625) scale(1.25)">
+<path d="M9 4a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M12 7v4H5v5m7-5h7v5M2 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M16 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" fill="none" stroke="var(--violet)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/>
+</g>
+<text x="1326" y="638" font-size="25" font-weight="700" fill="var(--ink)" text-anchor="start">并行子代理</text>
+<text x="1326" y="666" font-size="17" font-weight="600" fill="var(--violet)" text-anchor="start">DSH Subagents</text>
+<text x="1258" y="708" font-size="20" font-weight="400" fill="var(--text)" text-anchor="start">各自选择工具和执行步骤</text>
+<text x="1258" y="742" font-size="20" font-weight="400" fill="var(--text)" text-anchor="start">按授权执行，交回结果和依据</text>
+<text x="527" y="656" font-size="23" font-weight="700" fill="var(--violet)" text-anchor="middle">委托复杂目标</text>
+<path d="M374 680 L672 680" fill="none" stroke="var(--violet)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.8" />
+<path transform="translate(673 680) rotate(90) scale(1.375)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--violet)"/>
+<text x="1138" y="622" font-size="19" font-weight="700" fill="var(--violet)" text-anchor="middle">按需分派</text>
+<path d="M1043 643 L1225 643" fill="none" stroke="var(--violet)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.3" />
+<path transform="translate(1226 643) rotate(90) scale(1.375)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--violet)"/>
+<text x="1138" y="701" font-size="19" font-weight="700" fill="var(--violet)" text-anchor="middle">交回结果</text>
+<path d="M1233 722 L1051 722" fill="none" stroke="var(--violet)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" />
+<path transform="translate(1050 722) rotate(270) scale(1.375)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--violet)"/>
+<path d="M 861 768 V 808 Q 861 823 846 823 H 384" fill="none" stroke="var(--violet)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" stroke-dasharray="9 7"/>
+<path transform="translate(381 823) rotate(270) scale(1.5)" d="M0 -5 L6.5 4.5 L-6.5 4.5 Z" fill="var(--violet)"/>
+<rect x="478" y="797" width="296" height="50" rx="3" fill="var(--workPanel)" />
+<text x="626" y="830" font-size="20" font-weight="700" fill="var(--violet)" text-anchor="middle">原调用返回结果</text>
+</g>
+<g id="common" aria-label="语音接入、消息提醒、上下文与操作保障">
+<rect x="56" y="889" width="1568" height="159" rx="18" fill="var(--surface)" stroke="var(--stroke)" stroke-width="1.6" />
+<rect x="56" y="889" width="318" height="159" rx="18" fill="var(--rail)" />
+<rect x="354" y="889" width="20" height="159" rx="0" fill="var(--rail)" />
+<g transform="translate(82 920) scale(1.25)">
+<path d="M8 3 V8 M16 3 V8 M5 8 H19 V11 A7 7 0 0 1 5 11 Z M12 18 V22" fill="none" stroke="var(--ink)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" />
+</g>
+<text x="122" y="945" font-size="24" font-weight="700" fill="var(--ink)" text-anchor="start">语音接入</text>
+<text x="83" y="983" font-size="20" font-weight="600" fill="var(--text)" text-anchor="start" font-family="Consolas, DejaVu Sans Mono, monospace">taxi-realtime</text>
+<text x="83" y="1020" font-size="18" font-weight="400" fill="var(--text)" text-anchor="start">本机 DSH 插件</text>
+<text x="410" y="941" font-size="22" font-weight="700" fill="var(--ink)" text-anchor="start">消息提醒</text>
+<text x="410" y="979" font-size="18" font-weight="400" fill="var(--text)" text-anchor="start">新邮件、到期提醒进入对话</text>
+<text x="410" y="1013" font-size="18" font-weight="400" fill="var(--text)" text-anchor="start">前台回答时顺带提起</text>
+<path d="M808 915 L808 1022" fill="none" stroke="var(--stroke)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.3" />
+<text x="837" y="941" font-size="22" font-weight="700" fill="var(--ink)" text-anchor="start">按需共享上下文</text>
+<text x="837" y="979" font-size="18" font-weight="400" fill="var(--text)" text-anchor="start">相关任务记录、车况和进度</text>
+<text x="837" y="1013" font-size="18" font-weight="400" fill="var(--text)" text-anchor="start">司机选择保留的长期偏好</text>
+<path d="M1204 915 L1204 1022" fill="none" stroke="var(--stroke)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.3" />
+<text x="1233" y="941" font-size="22" font-weight="700" fill="var(--ink)" text-anchor="start">工具执行</text>
+<text x="1233" y="979" font-size="18" font-weight="400" fill="var(--text)" text-anchor="start">按权限执行，丢弃过期结果</text>
+<text x="1233" y="1013" font-size="18" font-weight="400" fill="var(--text)" text-anchor="start">下单先核价，邮件按司机要求发出</text>
+</g>
+<path d="M59 1084 L110 1084" fill="none" stroke="var(--teal)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" />
+<text x="123" y="1090" font-size="17" font-weight="600" fill="var(--text)" text-anchor="start">前台调用与回执</text>
+<path d="M308 1084 L359 1084" fill="none" stroke="var(--violet)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" />
+<text x="373" y="1090" font-size="17" font-weight="600" fill="var(--text)" text-anchor="start">委托与回传</text>
+<path d="M560 1084 L611 1084" fill="none" stroke="var(--violet)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="625" y="1090" font-size="17" font-weight="600" fill="var(--text)" text-anchor="start">任务结果回传</text>
+<text x="1623" y="1090" font-size="17" font-weight="400" fill="var(--muted)" text-anchor="end">提醒随回答带出。耗时工作由前台先回应，拿到结果再答复。</text>
+</svg>

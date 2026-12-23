@@ -9,7 +9,7 @@ import test from 'node:test'
 import WebSocket from 'ws'
 import {serve} from '../src/server.mjs'
 import {CodexLink} from '../src/codex-live.mjs'
-import {trip,passengers} from '../src/fares.mjs'
+import {trip} from '../src/fares.mjs'
 import {LocalChannel,tasks} from './trip-inputs.mjs'
 import {simulatedResearch} from './support.mjs'
 
@@ -36,8 +36,8 @@ function worklet(t,name,rate){
     return mixed.some(Boolean)
   }}
 }
-for(const variant of [0,1])test('One loopback ride through the audio worker, all 11 passenger requests, wording '+variant,async t=>{
-  const server=await serve({port:0,persistent:false,pickWording:()=>variant})
+test('One uninterrupted audio worker accepts independent tool batches without a passenger script',async t=>{
+  const server=await serve({port:0,persistent:false})
   t.after(()=>server.close())
   const log=[]
   class Socket extends WebSocket{constructor(url){super(url,{origin:server.url})}}
@@ -67,27 +67,30 @@ for(const variant of [0,1])test('One loopback ride through the audio worker, all
   await until(()=>ch.received===640,'first mic frame')
   assert.equal(hello.passengers.length,3)
   assert.equal(hello.id,ride.journal.id)
-  for(const [i,key] of trip.cards.entries()){
-    const card=shift.snapshot()
-    assert.equal(card.index,i)
-    assert.equal(card.total,11)
-    assert.equal(card.requester.name,passengers[card.requester.seat].name)
+  assert.deepEqual({...hello.fare},trip)
+  let selected
+  for(const [key,calls] of Object.entries(tasks)){
+    const text=key==='compare'?'沿路比较两家营业、有车位、绕路不超过五分钟的咖啡店，先别加':key==='news'?'整理三条科技新闻':'座舱操作'
     const start=ride.journal.events.length
     const events=()=>ride.journal.events.slice(start)
-    await ch.request(card.request,tasks[key])
-    await until(()=>shift.index===i+1,key+' completion')
+    await ch.request(text,calls)
     await until(()=>events().some(e=>e.type==='playback.finish'&&!e.announcement),key+' playout')
     if(['compare','news'].includes(key))await until(()=>events().some(e=>e.type==='playback.finish'&&e.announcement),key+' announcement')
     const list=events(),first=list.findIndex(e=>e.type==='audio.ready'&&!e.announcement)
     assert.ok(first>=0&&first<list.findIndex(e=>e.type==='tools.ack'))
     assert.ok(list.some(e=>e.type==='playback.audible'&&!e.announcement))
-    if(key==='compare')assert.deepEqual(ride.snapshot().navigation.waypoints,[])
-    if(key==='choose')assert.equal(ride.snapshot().navigation.waypoints[0],shift.comparison.items[1].name)
+    if(key==='compare'){
+      assert.deepEqual(ride.snapshot().navigation.waypoints,[])
+      selected=ride.plans.status().items[1].name
+    }
+    if(key==='choose'){
+      assert.equal(ride.snapshot().navigation.waypoints[0],selected)
+    }
     assert.equal(ride.snapshot().navigation.destination,trip.destination)
   }
-  assert.ok(audible>0&&ride.driving&&shift.done)
-  assert.deepEqual(shift.completed.map(x=>x.id),trip.cards)
-  assert.deepEqual(ride.snapshot().navigation.waypoints,[shift.comparison.items[1].name,'风车广场'])
+  assert.ok(audible>0&&ride.driving&&shift.started)
+  assert.ok(log.every(e=>e.frame?.type!=='fare'))
+  assert.deepEqual(ride.snapshot().navigation.waypoints,[selected,'风车广场'])
   assert.equal(ride.journal.events.filter(e=>e.type==='task.accepted').length,2)
   assert.equal(log.filter(e=>e.frame?.type==='session').length,1)
   assert.equal(log.filter(e=>e.frame?.type==='error'||e.frame?.frame?.type==='fault').length,0)

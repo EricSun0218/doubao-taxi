@@ -33,8 +33,10 @@ function localReport(r){
     backend:count(r.backend),client:count(r.client),vendor:count(r.vendor),
     execution:select(r.execution,['count','passed','turns','calls','noTool','checkpoints']),
     direct:count(r.direct),paired:select(r.paired,['n','baseline','variant','wins','losses']),
-    media:select(r.media,['ok','sent','during','blockMs','rendered','finished','playoutBlockMs','muted']),
-    game:select(r.game,['orders','cards','variants','max','early','departed','erased','ok']),
+    media:select(r.media,['ok','openingFrames','sent','during','blockMs','rendered','finished','playoutBlockMs','muted']),
+    cabin:select(r.cabin,['ok','views','sizes']),
+    conversation:select(r.conversation,['ok','busyMail','idleMail','quietWindowMs']),
+    game:select(r.game,['runs','variants','departed','erased','ok']),
     samples:(Array.isArray(r.samples)?r.samples:[]).map(s=>({...select(s,sampleKeys),current:matches(s)}))}
 }
 
@@ -126,7 +128,7 @@ export function inspect(trace,to=Infinity){
       turn.playbackMs=e.ms-turn.recognized
     if(!e.announcement&&e.type==='playback.audible'&&turn.recognized!=null&&turn.sampleMs===undefined)
       turn.sampleMs=e.ms-turn.recognized
-    if(!e.announcement&&['response.first_text','response.first_audio','instrument.ready','audio.ready','playback.start','playback.audible','playback.finish','provider.segment','provider.handoff','provider.accepted','provider.revised','privacy.request','provider.receipt','provider.receipt_ack','provider.receipt_voice','provider.receipt_failed','provider.execution_failed','provider.delayed','provider.waiting','provider.bound','provider.rejected','provider.finished','tool.start','tools.ack','audio.interrupt','output.blocked','safety.simulation','task.completed','task.failed'].includes(e.type))
+    if(!e.announcement&&['response.first_text','response.first_audio','instrument.ready','audio.ready','playback.start','playback.audible','playback.finish','provider.segment','provider.coalesced','provider.handoff','provider.accepted','provider.revised','privacy.request','provider.receipt','provider.receipt_ack','provider.receipt_voice','provider.receipt_failed','provider.execution_failed','provider.delayed','provider.waiting','provider.bound','provider.rejected','provider.finished','tool.start','tools.ack','audio.interrupt','output.blocked','safety.simulation','task.completed','task.failed'].includes(e.type))
       turn.timeline.push({seq,type:e.type,ms:e.ms-(e.precommitMs||0)-(turn.recognized??turn.ms),
         ...e.type==='provider.segment'?select(e,['matched','startMs','endMs','offsetMs']):
           e.type==='provider.receipt_ack'||e.type==='provider.receipt_voice'?select(e,['latencyMs']):

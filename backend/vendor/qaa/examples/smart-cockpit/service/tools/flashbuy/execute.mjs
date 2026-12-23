@@ -1,3 +1,4 @@
+// Modified for doubao-taxi. Return order state without prescribing the next utterance.
 import { FLASHBUY_CATALOG } from './catalog.mjs'
 import { clean, reportActivity, toolResult } from '../shared.mjs'
 
@@ -26,7 +27,7 @@ function previewOrder(args, context) {
   } = context
   const before = snapshot()
   if (!before.flashbuy.cartItems.length) {
-    return toolResult('购物车为空，请先选择商品', before, [])
+    return toolResult('购物车为空', before, [])
   }
   reportActivity(onActivity, 'flashbuy', 'flashbuy_previewing', '正在试算订单')
   const state = store.update(cockpitId, ['flashbuy'], next => {
@@ -38,7 +39,7 @@ function previewOrder(args, context) {
       .sort((a, b) => a - b)[0] || 25
     next.flashbuy.address = clean(args.address) || next.flashbuy.address
     next.flashbuy.status = 'awaiting_confirm'
-    next.flashbuy.message = '请确认订单后下单'
+    next.flashbuy.message = '订单待提交'
     next.flashbuy.total = subtotal
     next.flashbuy.preview = {
       shopName: next.flashbuy.cartItems[0].shopName,
@@ -116,7 +117,7 @@ function addToCart(args, context) {
   const preview = previewOrder(args, context)
   return {
     ...preview,
-    content: `已加入${item.name}。${preview.content}。请向用户确认是否下单。`,
+    content: `已加入${item.name}。${preview.content}。`,
   }
 }
 
@@ -171,13 +172,13 @@ export function executeFlashbuyTool(_name, args, context) {
   if (action === 'preview_order') return previewOrder(args, context)
   if (action === 'confirm_order') {
     if (before.flashbuy.order) {
-      return toolResult(`订单${before.flashbuy.order.id}已经提交，请勿重复下单`, before, [], {
+      return toolResult(`订单${before.flashbuy.order.id}已经提交`, before, [], {
         order: before.flashbuy.order,
         duplicate: true,
       })
     }
     if (!before.flashbuy.preview) {
-      return toolResult('还没有可确认的订单，请先选择商品并预览订单', before, [])
+      return toolResult('还没有可确认的订单', before, [])
     }
     if (args.confirmed !== true) {
       return toolResult('下单前需要用户明确确认', before, [], {

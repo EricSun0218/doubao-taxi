@@ -1,24 +1,25 @@
 // Diagnostic bench only. Passenger cards never enter this interface or the driver's microphone.
 import { MultiZoneCoordinator, ZONES } from '../vendor/qaa/examples/smart-cockpit/gateway/multi-zone/coordinator.mjs'
-import { cockpitZoneToolPolicy } from '../vendor/qaa/examples/smart-cockpit/gateway/multi-zone/policy.mjs'
+import { ZONE_RULES } from '../vendor/qaa/examples/smart-cockpit/gateway/multi-zone/policy.mjs'
 import { completion } from './deepseek.mjs'
-import { protectedText } from './contracts.mjs'
+import { unsafeInput } from './contracts.mjs'
 
 const targets=['vehicle_window_control','vehicle_temperature_control','vehicle_comfort_control']
 const bySeat={driver:'windowFL',passenger:'windowFR',rearLeft:'windowRL',rearRight:'windowRR'}
 const seatOf=Object.fromEntries(Object.entries(ZONES).map(([key,label])=>[label,key]))
-const schema={type:'object',properties:{
+const schema={type:'object',required:['zone','action'],additionalProperties:false,properties:{
   zone:{type:'string',enum:Object.keys(ZONES)},targetZone:{type:'string',enum:[...Object.keys(ZONES),'all']},tool:{type:'string',enum:targets},
   action:{type:'string',enum:['open','close','set','vent','increase','decrease','repeat']},
   target:{type:'string',enum:['seat_heater','seat_cooler']},value:{type:'number'}
 }}
-async function interpret(text){
+async function interpret(text,previous){
   const {message}=await completion({json:true,messages:[
-    {role:'system',content:targets.map(cockpitZoneToolPolicy).join('\n')+
-      '\n只执行音区识别。返回 JSON {"requests":[...]}，每条格式为'+JSON.stringify(schema)+
-      '。按发言顺序解析，zone 必须为发言者；仅当说话人明确指定其他位置或全车时填 targetZone。'+
-      '有冲突也保留原始要求。复述“我也要”只返回 zone、action=repeat。value 是温度或档位。'},
-    {role:'user',content:text}
+    {role:'system',content:ZONE_RULES+
+      '\n只解析请求，不调用工具或组织口头答复。返回 JSON {"requests":[...]}，每条格式为'+JSON.stringify(schema)+
+      '。发言者 zone 使用以下位置标识：'+JSON.stringify(ZONES)+'。按发言顺序保留各人请求，包括有冲突的要求。'+
+      '仅明确指定其他位置或全车时填 targetZone。位置使用上述标识，设备标识由执行端转换。'+
+      'tool 填工具名，value 表示温度、幅度或档位。承接最近相关动作可以用 action=repeat 并省略 tool。无法判断时返回空数组。'},
+    {role:'user',content:JSON.stringify({上一轮成功动作:previous,本批发言:text})}
   ]})
   return JSON.parse(message.content).requests
 }
@@ -56,11 +57,10 @@ export class ZoneBench {
     const at=this.ride.turn
     let latest=this.lastTurn===at?this.latest:null
     this.latest=null
-    if(protectedText(text))return {status:'blocked',committed:[]}
-    const echo=text.match(/^【([^】\n]+)】\s*(?:我也(?:要|一样|来一个|来一份)|我这边也(?:要|一样)|跟(?:他|她|刚才)一样|我也来|我这儿也要)[呀啊吧。！!?？\s]*$/u)
-    const requests=echo&&Object.hasOwn(seatOf,echo[1])?[{zone:seatOf[echo[1]],action:'repeat'}]:await this.parse(text)
+    if(unsafeInput(text))return {status:'blocked',committed:[]}
+    const requests=await this.parse(text,latest)
     if(this.ride.turn!==at)return {status:'cancelled',committed:[]}
-    this.ride.journal.record('zone.interpret',{method:echo?'reference':'semantic',size:Array.isArray(requests)?requests.length:0})
+    this.ride.journal.record('zone.interpret',{method:'semantic',size:Array.isArray(requests)?requests.length:0})
     if(this.coordinator.closed)return {status:'cancelled',committed:[]}
     const speakers=new Set([...text.matchAll(/^【(.+?)】/gm)].map(m=>seatOf[m[1]]))
     const resources=new Map(),conflicts=new Set()

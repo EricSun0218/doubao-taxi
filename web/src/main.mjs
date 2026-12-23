@@ -1,24 +1,22 @@
-import {$,html,button} from './icons.mjs'
+import {$,html} from './icons.mjs'
 import {scene} from './scene.mjs'
-import {passengerTicket} from './boarding.mjs'
 import {Sound} from './sound.mjs'
-import {menuBar,mailBadge,route as showRoute,ticket as showTicket,resetTicket,jobs,soundbar} from './hud.mjs'
+import {menuBar,mailBadge,route as showRoute,jobs,soundbar} from './hud.mjs'
 import {drawer} from './panel.mjs'
 import {Conversation} from './conversation.mjs'
 
 const chat=new Conversation()
 
 const state={
-  active:false,phase:'sleep',connecting:'',muted:false,started:false,
+  active:false,phase:'sleep',connecting:false,muted:false,started:false,
   fare:null,passengers:[],lane:[],pose:null,trace:[],jobs:new Map(),profile:{},
   version:null,chat,report:null,events:[],turnText:chat.turns,
   calm:matchMedia('(prefers-reduced-motion: reduce)').matches,highQuality:false
 }
 const d=state
-const ticket=data=>showTicket(passengerTicket(data))
 const route=data=>showRoute(data.active&&$('game').classList.contains('boarding')?{...data,active:false}:data)
 let socket,token=sessionStorage.getItem('trip'),reloads=0,retry,trying=0,opened=false,quitting=false
-let toastTimer,countdown,initializing=true,lastLevel=0,fetchTrace,fade
+let toastTimer,initializing=true,lastLevel=0,fetchTrace
 const live=()=>socket?.connected===true
 function send(x){
   if(live())socket.postMessage({type:'send',payload:x})
@@ -44,6 +42,7 @@ function micFailure(){
 const sound=new Sound({
   linkPorts:(input,output)=>{if(live())socket.postMessage({type:'media',input,output},input?[input,output]:[])},
   onArm:value=>{if(live())socket.postMessage({type:'arm',value})},
+  onCaptureChange:()=>presentInput(),
   onSpeak:(on,waiting=false)=>{
     if(on)phase('speak')
     else if(d.phase==='speak'||d.phase==='wait')phase(waiting?'wait':'ready')
@@ -67,14 +66,28 @@ function bootstrap(){
       setTimeout(()=>{if(!initializing&&$('loading').style.opacity==='0')$('loading').hidden=true},295)
     }))
   }
-  ticket(d)
   route(d)
   jobs(d)
   soundbar(d)
 }
 function phase(type){
-  d.phase=(d.muted&&!['retry','sleep','speak'].includes(type))?'muted':type
+  if(d.connecting&&type==='ready')type='connecting'
+  d.phase=(d.muted&&!['retry','sleep','speak','connecting'].includes(type))?'muted':type
   soundbar(d)
+}
+function presentInput(){
+  if(!sound.armed||d.muted)return
+  const ready=d.forwarding&&sound.captureLive
+  if(!ready){
+    d.connected=false
+    d.connecting=true
+    phase('connecting')
+  }else if(!d.connected){
+    d.connected=true
+    d.connecting=false
+    phase('ready')
+    sound.tone('start')
+  }
 }
 function stop(){
   send({type:'interrupt'})
@@ -83,7 +96,8 @@ function stop(){
 }
 function mute(){
   ++trying
-  d.connecting=''
+  d.connecting=false
+  d.connected=d.forwarding=false
   d.muted=true
   sound.mute()
   send({type:'mute',value:true})
@@ -94,29 +108,27 @@ const micTips={NotAllowedError:'麦克风权限被拒绝。请在地址栏的网
   mic_unsupported:'请使用最新版 Chrome 或 Edge 打开本机地址。',audio_blocked:'浏览器暂停了声音，点击麦克风重试。'}
 async function start(){
   if(d.connecting||!d.fare||!live())return
-  const ticket=++trying
-  d.connecting='请允许麦克风'
+  const attempt=++trying
+  d.connected=d.forwarding=false
+  d.connecting=true
   d.retryFailed=false
-  soundbar(d)
+  phase('connecting')
   try{
     const listening=await sound.listen()
-    if(ticket!==trying||!listening)return
+    if(attempt!==trying||!listening)return
     if(document.hidden||!live()){mute();return}
-    d.connecting='正在连接'
     d.muted=false
-    soundbar(d)
     send({type:'start',boarding:$('game').classList.contains('boarding')})
   }catch(e){
-    if(ticket!==trying)return
+    if(attempt!==trying)return
     mute()
     toast(micTips[e.name]||micTips[e.message]||'无法打开麦克风，请检查输入设备后重试。',5600)
   }
 }
-const faults={announcement_timeout:'播报没有响应，结果已显示在屏幕上。',announcement_failed:'这次播报没有发出。',microphone_stalled:'没有收到麦克风音频，已断开语音。请重新开麦。',no_transcript:'检测到声音，未收到转写。可点击重连。',codex_signin:'请先用 ChatGPT 登录 Codex。',codex_limit:'当前语音额度不足。',codex_timeout:'语音连接超时，请重试。',codex_network:'语音网络不可用。',codex_feature_unavailable:'当前账号未开放实时语音。',codex_busy:'已有语音通话，请先结束。',codex_cli_missing:'未找到本机 Codex。',codex_disconnected:'通话已结束。',codex_idle:'麦克风已关闭，点话筒可继续。',speech_unavailable:'语音暂不可用。',speech_missing_key:'未配置豆包语音密钥，可在设置中切回 Codex。',invalid_voice_provider:'请重新选择语音服务。',speech_network:'语音网络中断，正在尝试恢复。',speech_stalled:'本轮语音停滞，重连后请再说一次。',speech_timeout:'语音服务响应超时。',speech_provider_45000292:'当前语音服务繁忙，请稍后重试。',speech_connect_failed:'语音连接失败，请再次点击话筒。',status_sync_failed:'语音上下文没有及时更新。',invalid_review:'只能标记真实存在的对话。',no_previous_release:'没有更早的版本。',unknown_skill:'这项技能已不存在。',reconnect_stopped:'自动重连未成功，请点击话筒重试。'}
+const faults={announcement_timeout:'这次播报超时。',announcement_failed:'这次播报没有发出。',microphone_stalled:'没有收到麦克风音频，已断开语音。请重新开麦。',no_transcript:'检测到声音，未收到转写。可点击重连。',codex_signin:'请先用 ChatGPT 登录 Codex。',codex_limit:'当前语音额度不足。',codex_timeout:'语音连接超时，请重试。',codex_network:'语音网络不可用。',codex_feature_unavailable:'当前账号未开放实时语音。',codex_busy:'已有语音通话，请先结束。',codex_cli_missing:'未找到本机 Codex。',codex_disconnected:'通话已结束。',codex_idle:'麦克风已关闭，点话筒可继续。',speech_unavailable:'语音暂不可用。',speech_missing_key:'未配置豆包语音密钥，可在设置中切回 Codex。',invalid_voice_provider:'请重新选择语音服务。',speech_network:'语音网络中断，正在尝试恢复。',speech_stalled:'本轮语音停滞，重连后请再说一次。',speech_timeout:'语音服务响应超时。',speech_provider_45000292:'当前语音服务繁忙，请稍后重试。',speech_connect_failed:'语音连接失败，请再次点击话筒。',status_sync_failed:'语音上下文没有及时更新。',invalid_review:'只能标记真实存在的对话。',no_previous_release:'没有更早的版本。',unknown_skill:'这项技能已不存在。',reconnect_stopped:'自动重连未成功，请点击话筒重试。'}
 function error(code){
   if(code==='no_transcript'){d.inputIssue=true;soundbar(d)}
   if(d.connecting||code==='reconnect_stopped'){
-    clearInterval(countdown)
     mute()
     d.retryFailed=true
   }
@@ -124,49 +136,62 @@ function error(code){
 }
 function voice(f){
   switch(f.type){
-    case 'profile': d.provider=f.provider;d.voice=f.voice;d.persona=f.persona;d.chatMode=f.chatMode;panel.refresh('settings');break
+    case 'profile':
+      d.provider=f.provider;d.voice=f.voice;d.persona=f.persona
+      soundbar(d)
+      panel.refresh('settings')
+      break
     case 'ready':
       d.inputIssue=false
-      clearInterval(countdown)
-      d.connected=true;d.listening=false;d.muted=f.muted;d.provider=f.provider;d.voice=f.voice;d.persona=f.persona;d.chatMode=f.chatMode
-      d.connecting=''
-      sound.arm(!d.muted)
-      phase('ready')
+      d.listening=false;d.provider=f.provider;d.voice=f.voice;d.persona=f.persona
+      if(f.muted||!sound.stream||d.muted)break
+      d.connected=d.forwarding=false
+      sound.arm(true)
+      presentInput()
+      break
+    case 'input.ready':
+      if(!sound.armed||d.muted)break
+      d.forwarding=true
+      presentInput()
       break
     case 'disconnected':
-      d.connected=false;d.listening=false;sound.arm(false);sound.clear()
+      d.connected=d.forwarding=false;d.listening=false;sound.arm(false);sound.clear()
       if(f.manual){
-        d.connecting='';d.muted=true;sound.mute()
+        d.connecting=false;d.muted=true;sound.mute()
         phase(d.active?'muted':'sleep')
-      }else{d.connecting='正在重连';phase('retry')}
+      }else{d.connecting=true;phase('retry')}
       break
-    case 'retry':{
-      clearInterval(countdown)
+    case 'retry':
+      d.connected=d.forwarding=false
       sound.arm(false)
-      const until=Date.now()+f.delay
-      const display=()=>{
-        const left=Math.ceil((until-Date.now())/1000)
-        d.connecting=left>1?'服务忙 · '+left+' 秒':'正在连接'
-        phase('retry')
-        if(left<=0)clearInterval(countdown)
-      }
-      display()
-      if(f.delay>1000)countdown=setInterval(display,1000)
+      d.connecting=true
+      phase('retry')
       break
-    }
     case 'fault':if(f.code!=='speech_network')error(f.code);break
     case 'sleep':mute();break
     case 'executor.waiting':
       if(!d.muted){
-        d.inputIssue=true
+        d.inputIssue=!f.expired
         phase('ready')
-        toast('执行端尚未返回。可以继续说话或点重连。',4200)
+        toast(f.expired?'这次等待已结束。已执行的操作会保留，可以继续说话。':'执行端尚未返回。可以继续说话或点重连。',4200)
       }
       break
-    case 'repair_input':void sound.repairInput();break
-    case 'muted':d.muted=f.muted;if(f.muted)d.listening=false;if(d.active&&!sound.sinks.size)phase('ready');break
+    case 'repair_input':
+      d.forwarding=false
+      presentInput()
+      void sound.repairInput()
+      break
+    case 'muted':
+      if(f.muted){
+        d.muted=true;d.listening=d.connected=d.forwarding=false
+        if(d.active&&!sound.sinks.size)phase('muted')
+      }
+      break
     case 'input.discarded':
       if(d.phase==='listen')phase('ready')
+      break
+    case 'settled':
+      if(d.phase==='wait'&&!sound.sinks.size)phase('ready')
       break
     case 'listening':
       if(d.muted||!sound.stream)break
@@ -202,10 +227,12 @@ function renderFrame(ev){
       if(!ev.resumed){d.mailDraft=null;d.chat.clear()}
       d.mailbox=ev.mailbox;mailBadge(d.mailbox)
       d.fare=ev.fare;d.active=ev.active;d.passengers=ev.passengers;d.awaitingConsent=ev.awaitingConsent
+      d.personaNames=ev.personaNames
       d.trace=ev.trace;d.metrics=ev.metrics;d.state=ev.state;d.jobs=new Map(ev.jobs.map(j=>[j.id,j]))
       void sound.update(d.state.music)
-      d.provider=ev.provider;d.voice=ev.voice;d.persona=ev.persona;d.chatMode=ev.chatMode;d.connected=ev.connected;d.muted=ev.muted
-      d.connecting=''
+      d.provider=ev.provider;d.voice=ev.voice;d.persona=ev.persona
+      d.connected=d.forwarding=false;d.muted=ev.muted
+      d.connecting=false
       d.pinned=ev.jobs.findLast(j=>j.items?.length&&j.status==='completed')
       d.placeSearch=ev.placeSearch
       d.showPlaces=!!ev.placeSearch
@@ -216,19 +243,10 @@ function renderFrame(ev){
       break
     }
     case 'started':{
-      clearInterval(countdown)
-      if(!sound.stream){
-        d.active=true;d.connected=true;d.muted=true;d.connecting=''
-        send({type:'mute',value:true})
-        phase('muted')
-        bootstrap()
-        break
-      }
-      if(!d.active)sound.tone('start')
-      d.active=true;d.muted=false;d.connecting='';d.connected=true
+      d.active=true
+      if(!sound.stream||d.muted)mute()
+      else presentInput()
       d.view?.snap()
-      sound.arm(true)
-      phase('ready')
       bootstrap()
       break
     }
@@ -248,21 +266,11 @@ function renderFrame(ev){
     }
     case 'mailbox':
       d.mailbox=ev.mailbox
-      if(ev.change==='sent')d.mailDraft=null
+      if(ev.change==='sent'||ev.change==='drafted')d.mailDraft=null
       mailBadge(d.mailbox)
       panel.mail(ev.change)
       break
-    case 'mail.result':toast(ev.content);break
-    case 'fare':{
-      const old=d.fare
-      d.fare=ev.fare
-      if(d.fare.index!==old.index){
-        sound.tone('success')
-        if(d.fare.index===d.fare.total)d.pinned=null
-      }
-      ticket(d);jobs(d)
-      break
-    }
+    case 'mail.result':if(!ev.ok)toast(ev.content);break
     case 'route':
       d.lane=ev.lane;d.pose=ev.pose;d.preview=ev.preview
       if(!initializing)d.view?.pose(d.pose)
@@ -305,16 +313,15 @@ function renderFrame(ev){
       break
     case 'preview':d.preview=ev;jobs(d);panel.refresh('map');break
     case 'evidence':
-      if(ev.notice.items?.length){d.pinned=ev.notice;d.showPlaces=false}
+      if(!ev.notice.items?.length)break
+      d.pinned=ev.notice;d.showPlaces=false
       jobs(d)
-      if(ev.notice.kind==='skill'||!ev.notice.items?.length)toast(ev.notice.content,5800)
       panel.refresh('detailsJob')
       break
     case 'inspection':panel.inspect(ev);break
     case 'expired':
       token=null;sessionStorage.removeItem('trip');d.chat.clear();panel.hide()
       d.view?.reset()
-      resetTicket()
       toast('上次会话已结束，行程已重新开始。')
       break
     case 'error':error(ev.code);break
@@ -331,8 +338,7 @@ function connect(){
     ws.dispatchEvent(new Event('close'))
     if(socket!==ws||quitting)return
     ++trying
-    clearInterval(countdown)
-    d.connected=false
+    d.connected=d.connecting=d.forwarding=false
     d.muted=true
     sound.park()
     phase('retry')
@@ -369,8 +375,7 @@ function click(e){
   }
 }
 menuBar()
-$('game').addEventListener('boarded',()=>{send({type:'boarded'});ticket(d);route(d)})
-$('game').addEventListener('departed',()=>ticket(d))
+$('game').addEventListener('boarded',()=>{send({type:'boarded'});route(d)})
 for(const event of ['pointerdown','click','keydown'])
   document.addEventListener(event,()=>sound.resumeMusic(),{capture:true,passive:true})
 document.addEventListener('click',click)
@@ -392,7 +397,6 @@ window.addEventListener('pagehide',()=>{
 })
 window.addEventListener('pageshow',ev=>{if(ev.persisted)location.reload()})
 new ResizeObserver(()=>document.documentElement.style.setProperty('--voice-height',$('voice').offsetHeight+'px')).observe($('voice'))
-new ResizeObserver(()=>{document.documentElement.style.setProperty('--ticket-bottom',$('passenger').getBoundingClientRect().bottom+'px')}).observe($('passenger'))
 connect()
 scene({canvas:$('world'),data:d,ready:n=>{$('loadBar').value=n},choose:k=>panel.show(k),fail:blocked}).then(view=>{
   d.view=view;bootstrap()

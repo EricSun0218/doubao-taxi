@@ -9,12 +9,13 @@ export class Sound {
   mixToken=0
   outputVolume=.92
   ambience=.64
-  constructor({linkPorts,onArm,onSpeak,onLevel,onLost,notify}){
-    Object.assign(this,{linkPorts,onArm,onSpeak,onLevel,onLost,notify})
+  constructor({linkPorts,onArm,onSpeak,onLevel,onLost,onCaptureChange,notify}){
+    Object.assign(this,{linkPorts,onArm,onSpeak,onLevel,onLost,onCaptureChange,notify})
   }
   prepareOutput(){
     if(this.ctx)return
     const c=this.ctx=new AudioContext({latencyHint:'interactive'})
+    c.onstatechange=()=>{if(this.armed)this.onCaptureChange?.()}
     this.voice=c.createGain()
     this.voice.gain.value=this.outputVolume
     this.voice.connect(c.destination)
@@ -35,6 +36,10 @@ export class Sound {
   }
   resumeMusic(){
     if(this.state?.playing&&this.ctx?.state==='suspended')return this.ctx.resume().catch(()=>{})
+  }
+  get captureLive(){
+    const track=this.stream?.getAudioTracks()[0]
+    return track?.readyState==='live'&&!track.muted&&this.ctx?.state==='running'
   }
   async listen(){
     const token=++this.micToken
@@ -59,7 +64,9 @@ export class Sound {
       this.stream=stream
       const lost=()=>{if(token===this.micToken){this.mute();this.onLost()}}
       node.onprocessorerror=lost
-      stream.getAudioTracks()[0].onended=lost
+      const track=stream.getAudioTracks()[0]
+      track.onended=lost
+      track.onmute=track.onunmute=()=>{if(token===this.micToken)this.onCaptureChange?.()}
       const player=this.player=new AudioWorkletNode(this.ctx,'taxi-output',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]})
       player.onprocessorerror=lost
       player.connect(this.voice)
@@ -178,7 +185,7 @@ export class Sound {
     const c=this.ctx
     if(!c||c.state!=='running'||!this.ambience)return
     const horn=kind==='horn'
-    const notes=({success:[622,830],source:[494],horn:[349,440],locate:[880,880],start:[415,622]})[kind]
+    const notes=({source:[494],horn:[349,440],locate:[880,880],start:[415,622]})[kind]
     if(!notes)return
     notes.forEach((hz,i)=>{
       const start=c.currentTime+(horn?0:i*.105)

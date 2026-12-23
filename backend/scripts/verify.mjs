@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { suiteIds } from './live-jd.mjs'
-import { orders } from './game-live.mjs'
+import { journeys,completeJourney } from './game-live.mjs'
 import { zoneCases } from './zone-lab.mjs'
 import { replayCorpus,corpus,surfaces } from './corpus.mjs'
 import { experiment } from './experiment.mjs'
@@ -47,7 +47,7 @@ function checked(ids,groups,validate){
     }
     if(row)seen.push(row)
     return {id,selected,version:row?.version,build:row?.build,passed:attempts.at(-1)?.passed||false,attempts,
-      checks:row?.checks?.length,elapsed:row?.result?.elapsed,bargeMs:row?.bargeFromInputMs}
+      checks:row?.checks&&Object.keys(row.checks).length,elapsed:row?.result?.elapsed??row?.destination?.waitSeconds,bargeMs:row?.bargeFromInputMs}
   })
   return {count:ids.length,passed:rows.filter(r=>r.passed).length,rows,
     checks:rows.reduce((n,row)=>n+(row.checks||0),0),metrics:metrics(seen.flatMap(r=>r.events||r.trace||[]))}
@@ -98,7 +98,6 @@ export function measurements(primary,repairs=[]){
       groupSummary.every(g=>g.count===g.planned)&&latest.turns===611&&byTurn.latest.all.effective===611}
 }
 const verified=(r,id)=>r.name===id&&!!r.checks?.length&&r.checks.every(c=>c.ok)
-const completed=(r,id)=>r.fare===id&&r.result.done&&r.result.index===orders[id].length&&r.checks.every(c=>c.ok)
 const zoneValid=(r,id)=>r.id===id&&!!r.output?.committed?.length&&(id!=='asr-overlap'||r.directVoice&&r.once)
 async function assess() {
   mkdirSync(evidenceRoot,{recursive:true})
@@ -122,7 +121,7 @@ async function assess() {
 // is not new live traffic and does not certify the current voice provider.
 export function consolidate({tests,vendor,execution,direct,mechanism,paired,build,at,voiceModel},archived){
   const jd=checked(suiteIds,plan.jd,verified)
-  const trips=checked(Object.keys(orders),plan.journeys,completed)
+  const trips=checked(journeys,plan.journeys,completeJourney)
   const zones=checked([...zoneCases.map(c=>c[0]),'asr-overlap'],plan.zones,zoneValid)
   const judge=load(plan.judge,'judge')
   const panel={group:plan.judge,count:judge?.rows.length||0,positive:judge?.rows.filter(x=>x.evaluation.pass).length||0,

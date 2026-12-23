@@ -1,10 +1,11 @@
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { setTimeout as wait } from 'node:timers/promises'
+import { admission } from '../src/codex-channel.mjs'
 import { Lab,phrase } from './lab.mjs'
-import { corpus,surfaces,prepare,timing } from './corpus.mjs'
+import { benchmarkCases,corpus,surfaces,prepare,timing } from './corpus.mjs'
 import { scoreTrace } from '../vendor/qaa/examples/smart-cockpit/bench/evaluator/score.mjs'
 import { projection } from '../src/trace.mjs'
+import { facts } from '../src/grounding.mjs'
 import { digest,productionVersion } from '../src/contracts.mjs'
 import { stamp } from './build-id.mjs'
 import { privateRoot } from '../src/profile.mjs'
@@ -17,7 +18,18 @@ async function drive({turns,setup_calls},options={}){
   try{
     for(const [i,t]of turns.entries()){
       if(turns[i+1])void phrase(turns[i+1].user,options.speaker).catch(()=>{})
+      const before=facts(lab.ride)
       const item=await lab.ask(t.user,{speaker:options.speaker})
+      item.before=before
+      // The quality judge needs the same facts the speaker received.
+      // A successful search status alone cannot ground a spoken distance.
+      // Attach only matched receipts in this isolated synthetic run.
+      const owner=lab.voice.active
+      const receipts=owner?.receipts
+      if(!owner?.private&&owner?.turn===lab.ride.current&&receipts?.length===item.tools.length&&
+        item.tools.every((t,i)=>t.name===receipts[i].tool&&t.ok===receipts[i].ok)){
+        item.tools=item.tools.map((t,i)=>({...t,content:receipts[i].content,places:receipts[i].places}))
+      }
       audio.push(item)
       for(const raw of item.calls)trace.calls.push({...raw,path:'frontend',turn_index:i})
       trace.state_snapshots.push({turn_index:i,state:lab.ride.snapshot()})
@@ -54,58 +66,59 @@ export function report(rows){
     failed:rows.filter(s=>!s.score?.passed).map(s=>s.id)}
 }
 export const evidenceRoot=join(privateRoot,'..','evidence')
-export async function campaign({name='trial',cases=corpus,parallel=1,version=productionVersion,speaker,voice='juniper',inheritZone=true}) {
-  if(!/^[\w-]{1,80}$/.test(name))throw Error('invalid_run_id')
+// A custom probe is short. For the fixed benchmark, select one exact case
+// from the original dataset. Each process still owns only one timed call;
+// a long example keeps all its turns in that same conversation.
+export function selectCase(id,suite) {
+  if(suite&&!['short','long'].includes(suite))throw Error('invalid_suite')
+  const cases=suite?benchmarkCases(suite):corpus
+  const selected=cases.find(c=>c.id===id)
+  if(!selected)throw Error('unknown_case')
+  return {selected,cases:suite?cases:[selected]}
+}
+
+export async function campaign({cases=corpus,parallel=1,...options}={}) {
   if(cases.length!==1||parallel!==1||cases[0].turns.length>3)throw Error('use_offline_suites')
+  return recordCase({...options,selected:cases[0],cases})
+}
+
+async function recordCase({name='trial',selected:c,cases,version=productionVersion,speaker,voice='juniper'}) {
+  if(!/^[\w-]{1,80}$/.test(name)||!/^[\w-]+$/.test(c.id))throw Error('invalid_run_id')
+  admission()
   const dir=join(evidenceRoot,name)
   mkdirSync(dir,{recursive:true})
-  const job={...stamp(version),voice,inheritZone,speaker:speaker||'windows-sapi-zh-CN-16k',dataset:digest(cases),cases:cases.map(c=>c.id)}
+  const job={...stamp(version),voice,speaker:speaker||'windows-sapi-zh-CN-16k',dataset:digest(cases),cases:cases.map(item=>item.id)}
   const manifest=join(dir,'manifest.json')
-  if(existsSync(manifest)&&digest(JSON.parse(readFileSync(manifest)))!==digest(job))throw Error('run_id_in_use')
-  writeFileSync(manifest,JSON.stringify(job,null,2))
-  const queue=cases.slice(),rows=[]
-  // Use a shared admission clock so parallel workers cannot exhaust the speech TPM budget.
-  let next=0
-  async function admit(){
-    while(Date.now()<next)await wait(next-Date.now())
-    next=Date.now()+Number(process.env.TAXI_TEST_INTERVAL_MS||12500)
+  if(existsSync(manifest)){
+    if(digest(JSON.parse(readFileSync(manifest)))!==digest(job))throw Error('run_id_in_use')
+  }else writeFileSync(manifest,JSON.stringify(job,null,2),{flag:'wx'})
+  const path=id=>join(dir,id+'.json')
+  if(existsSync(path(c.id)))throw Error('case_already_recorded')
+  let row
+  try{
+    row=await one(c,{version,speaker,voice})
+  }catch(e){
+    const error=/^(speech_|disconnected|codex_|TTS )/.test(e.message)?e.message.slice(0,60):e.name
+    row={id:c.id,error,transport:[{attempt:1,stage:'open',code:error}]}
   }
-  async function worker(){
-    while(queue.length){
-      const c=queue.shift()
-      const path=join(dir,c.id+'.json')
-      let row=existsSync(path)?JSON.parse(readFileSync(path)):null
-      if(!row || row.error){
-        const transport=[]
-        for(let attempt=0;attempt<1;attempt++){
-          await admit()
-          try{
-            row=await one(c,{version,speaker,voice,inheritZone})
-            if(!row.audio.some(x=>x.error==='speech_provider_45000292'))break
-            transport.push({attempt:attempt+1,stage:'audio',code:'speech_provider_45000292',completed:row.audio.length})
-            next=Date.now()+65000
-          }catch(e){
-            row={id:c.id,error:/^(speech_|disconnected|TTS )/.test(e.message)?e.message.slice(0,60):e.name}
-            transport.push({attempt:attempt+1,stage:'open',code:row.error})
-            if(row.error==='speech_provider_45000292')next=Date.now()+65000
-            await wait(2000*(attempt+1))
-          }
-        }
-        row.transport=transport
-        writeFileSync(path,JSON.stringify(row))
-        console.log(c.id,row.error||[row.score.strict,row.score.state,row.score.speech].join('/'))
-      }
-      rows.push(row)
-      writeFileSync(join(dir,'summary.json'),JSON.stringify(report(rows),null,2))
-    }
-  }
-  await Promise.all(Array.from({length:parallel},worker))
-  return report(rows)
+  writeFileSync(path(c.id),JSON.stringify(row),{flag:'wx'})
+  const results=job.cases.filter(id=>existsSync(path(id))).map(id=>JSON.parse(readFileSync(path(id))))
+  writeFileSync(join(dir,'summary.json'),JSON.stringify(report(results),null,2))
+  return report([row])
 }
 if(import.meta.main){
-  const [name='trial',match='.',parallel='1',version=productionVersion]=process.argv.slice(2)
-  const all=name.startsWith('surface')?surfaces.map(c=>({...c,expected_calls:c.explicit_calls.map(x=>({...x,turn_index:0,path:'frontend'}))})):corpus
-  const cases=all.filter(c=>new RegExp(match).test(c.id))
-  if(!cases.length)throw Error('empty_suite')
-  console.log(await campaign({name,cases,parallel:Number(parallel),version}))
+  const args=process.argv.slice(2)
+  if(args[0]==='--case'){
+    const [,name,id,suite]=args
+    const result=await recordCase({name,...selectCase(id,suite)})
+    console.log(id,result.turns,result.strict,result.effective,result.speech)
+    if(!result.speech)process.exitCode=2
+    else if(!result.effective)process.exitCode=1
+  }else{
+    const [name='trial',match='.',parallel='1',version=productionVersion]=args
+    const all=name.startsWith('surface')?surfaces.map(c=>({...c,expected_calls:c.explicit_calls.map(x=>({...x,turn_index:0,path:'frontend'}))})):corpus
+    const cases=all.filter(c=>new RegExp(match).test(c.id))
+    if(!cases.length)throw Error('empty_suite')
+    console.log(await campaign({name,cases,parallel:Number(parallel),version}))
+  }
 }

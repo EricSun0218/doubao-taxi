@@ -5,12 +5,13 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { Shift,passengers } from './fares.mjs'
+import { deliveryPlaceOf } from './basket.mjs'
 import { Profiles } from './profile.mjs'
 import { memoryItemsFromDocuments, memoryDeletionChange } from '../vendor/qaa/examples/smart-cockpit/client/src/projections/memory-items.js'
 import { QualityStore,metrics } from './quality.mjs'
 import { mountVoice,defaultVoiceProvider } from './realtime.mjs'
-import { currentModel } from './deepseek.mjs'
-import { personas,defaultPersona } from './contracts.mjs'
+import { completion,currentModel } from './deepseek.mjs'
+import { personas,defaultPersona,personaNames } from './contracts.mjs'
 import { releases,inspect,evidenceReport } from './inspection.mjs'
 
 const build=stamp().build
@@ -32,7 +33,8 @@ export function dashboard(state) {
     navigation:{status:n.status,destination:n.destination,waypoints:n.waypoints,strategy:n.strategy,
       favorites:Object.values(n.favorites).filter(Boolean).map(({label,name})=>({label,name})),
       muted:n.voice.muted,broadcast:n.voice.broadcastMode,view:n.viewMode,meters:n.route?.distance,points:routePoints(n.route)},
-    order:{status:f.status,preview:f.status==='awaiting_confirm'&&f.preview?{total:f.preview.total,fee:f.preview.deliveryFee,
+    order:{status:f.status,deliveryPlace:deliveryPlaceOf(f.status==='awaiting_confirm'?f.preview:f.order),
+      preview:f.status==='awaiting_confirm'&&f.preview?{total:f.preview.total,fee:f.preview.deliveryFee,
         items:f.preview.items.map(i=>({name:i.name,quantity:i.quantity}))}:null,
       purchased:(f.order?.items||[]).map(i=>({name:i.name,quantity:i.quantity})),
       items:f.items.slice(0,6).map(i=>({id:i.id,name:i.name,price:i.price})),total:f.order?.total||f.total}}
@@ -47,9 +49,9 @@ class LocalSession {
     this.server=server
     this.driver=driver
   }
-  async open(voice,persona,variant){
+  async open(voice,persona){
     const {server}=this
-    this.shift=await Shift.open({variant,driver:this.driver,profiles:server.profiles,
+    this.shift=await Shift.open({driver:this.driver,profiles:server.profiles,mailRequest:server.mailRequest,
       revision:server.quality.revision(server.quality.choose(this.driver)),persona:Object.hasOwn(personas,persona)?persona:defaultPersona})
     const {ride}=this.shift
     this.ride=ride
@@ -59,11 +61,14 @@ class LocalSession {
       if(e.type==='audio')this.push('voice',{frame:{type:e.type,id:e.id,pcm:e.pcm.toString('base64')}})
       else this.push('voice',{frame:e})
     })
-    this.shift.on('progress',fare=>this.push('fare',{fare}))
     ride.mailbox.on('change',change=>this.push('mailbox',{change,mailbox:ride.mailbox.snapshot()}))
-    ride.on('committed',({names})=>{
-      if(names.includes('food_preference')||names.includes('memory'))this.details().catch(()=>this.error('load_preferences_failed'))
+    const refreshProfile=()=>this.details().catch(()=>this.error('load_preferences_failed'))
+    this.unsubscribeMemory=ride.profiles.memory.subscribe(({ownerId,source})=>{
+      if(ownerId!==ride.owner||!source)return
+      refreshProfile()
+      if(this.voice.ready)this.voice.syncStatus()
     })
+    ride.on('committed',({names})=>{if(names.includes('food_preference'))refreshProfile()})
     this.shift.drive.on('change',()=>{
       if(!this.shift.started)ride.driving=false
       this.route()
@@ -82,7 +87,9 @@ class LocalSession {
     })
     ride.journal.on('event',event=>{
       this.push('trace',{event})
-      if(this.active&&['provider.rejected','voice.input_issue','voice.stall','task.failed'].includes(event.type))
+      if(this.active&&(['voice.input_signal','voice.sleep','voice.mute','voice.fault','voice.disconnected',
+        'provider.rejected','voice.input_issue','voice.stall','task.failed','audio.interrupt','mail.heard',
+        'voice.waiting','notice.confirmed','notice.deferred'].includes(event.type)||event.type==='tool.result'&&event.name==='game_mail'))
         server.quality.save(ride.journal,ride.version)
       if(event.type.startsWith('task.')||event.type==='planner.tool'){
         const info=ride.plans.status(event.id)
@@ -99,7 +106,7 @@ class LocalSession {
       const now=performance.now(),dt=Math.min((now-this.lastTick)/1000,.3)
       this.lastTick=now
       if(!this.socket)return
-      ride.mailbox.tick(dt)
+      if(this.active)ride.mailbox.tick(dt)
       if(!this.shift.started)return
       const pose=this.shift.tick(dt)
       if(!pose.parked||!this.parked)this.push('drive',{pose})
@@ -123,11 +130,10 @@ class LocalSession {
     if(resumed){this.boarding=false;this.depart()}
     this.lease=new AbortController()
     const {ride,voice}=this
-    voice.panelOpen=false
     this.push('session',{resume:this.token,resumed,active:this.active,id:ride.journal.id,
-      model:currentModel(),...voice.profile(),muted:voice.muted,connected:voice.ready,
-      version:ride.version,passengers,
-      fare:this.shift.snapshot(),mailbox:ride.mailbox.snapshot(),awaitingConsent:Boolean(ride.permission),state:dashboard(ride.snapshot()),trace:ride.journal.events.slice(-120),
+      model:currentModel(),...voice.profile(),muted:voice.muted,connected:!!voice.inputReady,
+      version:ride.version,passengers,personaNames,
+      fare:this.shift.fare,mailbox:ride.mailbox.snapshot(),awaitingConsent:ride.currentQuote(ride.permission?.id),state:dashboard(ride.snapshot()),trace:ride.journal.events.slice(-120),
       jobs:[...this.jobs.values()].slice(-8),placeSearch:ride.placeSearch,metrics:metrics(ride.journal.events)})
     this.route()
     await this.details()
@@ -145,7 +151,7 @@ class LocalSession {
     this.push('details',{food:ride.profiles.food(this.driver),skills,memories,summaries:ride.profiles.summaryInfo(this.driver)})
   }
   async removeMemory({kind,scope,revision,lineIndex}){
-    const {ride,voice}=this
+    const {ride}=this
     const documents=ride.profiles.documents(this.driver)
     const doc=documents.find(m=>m.scope===scope&&m.editable&&m.revision===revision)
     const single=kind==='forgetMemoryItem'
@@ -156,7 +162,8 @@ class LocalSession {
         if(!single||item){
           const change=single?memoryDeletionChange(documents,item):
             {document:scope,expectedRevision:revision,edits:[{old_text:doc.content,new_text:''}]}
-          ok=!!ride.profiles.memory.apply(ride.owner,[change]).changed
+          const edit=await ride.profiles.memory.apply(ride.owner,[change],{source:'gateway-memory-api',sessionId:ride.id})
+          ok=!!edit.changed
         }
       }
     }catch{
@@ -164,8 +171,7 @@ class LocalSession {
     }
     if(ok)ride.journal.record('memory.changed',{scope,action:'replace',source:'tap',single})
     this.push('tap.result',{ok,content:ok?'已更新司机记忆。':'未能删除，请刷新后重新选择。'})
-    await this.details()
-    if(ok&&voice.ready)await voice.sync()
+    if(!ok)await this.details()
   }
   depart(){
     if(!this.active||this.shift.started||this.boarding||this.awaitingAudio)return
@@ -219,9 +225,16 @@ class LocalSession {
         }
         break
       case 'interrupt':voice.interrupt();break
-      case 'config':await voice.configure({persona:data.persona,provider:data.provider,voice:data.voice,chatMode:data.chatMode});break
-      case 'panel':voice.panelOpen=data.open===true;break
+      case 'config':await voice.configure({persona:data.persona,provider:data.provider,voice:data.voice});break
       case 'mail.read':ride.mailbox.read();break
+      case 'mail.retry':void ride.mailbox.retry();break
+      case 'mail.edit':ride.mailbox.manualEdit(data.body);break
+      case 'mail.draft':{
+        void ride.mailbox.compose().then(result=>{
+          if(!this.closed&&!result.ok&&result.code!=='mail_cancelled')this.push('mail.result',{ok:false,content:result.content})
+        })
+        break
+      }
       case 'mail.send':{
         const result=ride.mailbox.send(data.body)
         this.push('mail.result',{ok:result.ok,content:result.content})
@@ -229,6 +242,7 @@ class LocalSession {
       }
       case 'tap':{
         const operations={
+          stopCharging:['vehicle_charging_control',{action:'stop'}],
           seatPosition:['vehicle_seat_position',{seat:data.seat,action:data.action}],
           seatHeat:['vehicle_comfort_control',{target:'seat_heater',seat:data.seat,action:'set',level:data.value}],
           seatCool:['vehicle_comfort_control',{target:'seat_cooler',seat:data.seat,action:'set',level:data.value}],
@@ -246,7 +260,7 @@ class LocalSession {
         }
         if(data.kind==='forgetMemoryItem'||data.kind==='forgetMemory')return this.removeMemory(data)
         if(!Object.hasOwn(operations,data.kind))return this.error('unsupported_control')
-        const [result]=await ride.command(data.kind==='delete'?'删除指定技能':data.kind==='forget'?'清除口味偏好':'屏幕调整',[operations[data.kind]],'tap')
+        const [result]=await ride.command('',[operations[data.kind]],'tap')
         this.push('tap.result',{ok:result.ok,content:result.content})
         await this.details()
         if(voice.ready&&result.ok)await voice.sync()
@@ -372,6 +386,7 @@ class LocalSession {
     clearInterval(this.timer)
     clearTimeout(this.expiry)
     this.teardown=(async()=>{
+      this.unsubscribeMemory?.()
       await this.voice?.close()
       await this.shift?.close()
       if(this.ride&&(this.active||this.ride.journal.events.some(e=>e.type==='turn'&&e.source==='tap')))
@@ -383,12 +398,12 @@ class LocalSession {
   }
 }
 
-export async function serve({port=portFromEnv(),persistent=true,root,ttl=45000,voiceOptions={},report=()=>null,assets,pickWording=()=>Math.floor(Math.random()*2)}={}){
+export async function serve({port=portFromEnv(),persistent=true,root,ttl=45000,voiceOptions={},mailRequest,report=()=>null,assets}={}){
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid_port')
   const profiles=new Profiles({root,persistent})
   const quality=new QualityStore({root,persistent})
   const sessions=new Map()
-  const server={profiles,quality,sessions,ttl,voiceOptions,report}
+  const server={profiles,quality,sessions,ttl,voiceOptions,mailRequest,report}
   const wss=new WebSocketServer({noServer:true,maxPayload:16384,perMessageDeflate:false})
   const http=createServer(async(req,res)=>{
     try{
@@ -434,7 +449,7 @@ export async function serve({port=portFromEnv(),persistent=true,root,ttl=45000,v
           if(sessions.size>=8)return ws.close(1013)
           local=new LocalSession(server,'local-driver')
           sessions.set(local.token,local)
-          await local.open(hello.voice,hello.persona,pickWording())
+          await local.open(hello.voice,hello.persona)
         }
         if(ws.readyState!==WebSocket.OPEN){local.detach();return}
         ws.on('message',(data,binary)=>local.receive(data,binary))
@@ -464,7 +479,8 @@ export async function serve({port=portFromEnv(),persistent=true,root,ttl=45000,v
 if(import.meta.main){
   const doubaoKey=process.env.VOLCENGINE_TTS_API_KEY
   delete process.env.VOLCENGINE_TTS_API_KEY
-  const s=await serve({assets:gameAssets,report:()=>evidenceReport(),voiceOptions:{interactive:true,doubaoKey}})
+  const request=process.env.DEEPSEEK_API_KEY&&process.env.TAXI_NO_SPEECH!=='1'?completion:undefined
+  const s=await serve({assets:gameAssets,report:()=>evidenceReport(),voiceOptions:{interactive:true,doubaoKey},mailRequest:request})
   console.log('Taxi voice service',s.url)
   let closing=false,idle,activeAt=Date.now()
   const stop=async()=>{

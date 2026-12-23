@@ -1,5 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises'
-import { synthesize } from './synthetic.mjs'
+import { settledPlayback,synthesize,transcriptOf } from './synthetic.mjs'
 import { mountVoice } from '../src/realtime.mjs'
 import { Ride } from '../src/ride.mjs'
 
@@ -50,6 +50,7 @@ export class Lab {
           const sink=sinks.get(e.id)
           if(sink){
             e.peak=sink.peak
+            if(sink.peak>40)v.playback(e.id,'audible')
             v.playback(e.id,'finish')
             sinks.delete(e.id)
           }
@@ -104,16 +105,21 @@ export class Lab {
     await this.speak(text,speaker)
     let fault=null
     const sample=()=>this.frames.slice(start)
+    // Keep streaming silence for the endpoint detector before settling
+    // the turn. Deliberate interruptions use speak() directly.
+    const finished=settledPlayback(()=>performance.now()-this.sentAt>=2200&&
+      !this.voice.pendingInput&&!this.voice.currentResponse&&!this.voice.link?.awaitingWork&&
+      sample().some(isReply)&&this.frames.at(-1))
     try {
-      await this.until(()=>sample().some(e=>e.type==='fault')||sample().some(isReply)&&!this.voice.link?.awaitingWork&&!this.voice.currentResponse,timeout)
+      await this.until(()=>sample().some(e=>e.type==='fault')||finished(),timeout)
     }catch(e){fault=e.message}
     const frames=sample()
-    const transcript=frames.find(e=>e.type==='transcript')
+    const asr=transcriptOf(frames.filter(e=>e.turn>afterTurn))
     const replies=frames.filter(isReply)
     const done=replies.length?{text:replies.map(r=>r.text).join(''),bytes:replies.reduce((b,r)=>b+r.bytes,0),peak:Math.max(...replies.map(r=>r.peak||0))}:null
     const trace=this.ride.journal.events.filter(e=>e.seq>seq)
     const latency=type=>trace.find(e=>e.type===type)?.latencyMs
-    return {text,asr:transcript?.text,reply:done?.text,audio:done?.bytes,peak:done?.peak,
+    return {text,asr,reply:done?.text,audio:done?.bytes,peak:done?.peak,
       error:fault||frames.find(e=>e.type==='fault')?.code,
       calls:this.calls.slice(callIndex).map(({turn,...call})=>call),
       effective:this.effective.slice(effectiveIndex).map(({turn,...call})=>call),

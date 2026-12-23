@@ -19,11 +19,9 @@ export async function applyCalls({setup_calls,audio},normalize) {
       const turn=ride.startTurn(t.asr||'')
       const groups=Map.groupBy(t.calls,c=>c.batch)
       let pos=0
-      const priorNames=[]
       for(const items of groups.values()){
         const raw=items.map(({name,arguments:args})=>({name,call_id:'t'+i+'-c'+(++pos),arguments:JSON.stringify(args)}))
-        const calls=normalize?normalizeBatch(ride,raw,turn.utterance,priorNames):raw
-        priorNames.push(...raw.map(c=>c.name))
+        const calls=normalize?normalizeBatch(ride.harness.schemas,raw):raw
         const receipts=await ride.batch(calls,turn)
         for(const [k,c] of calls.entries()){
           const args=JSON.parse(c.arguments)

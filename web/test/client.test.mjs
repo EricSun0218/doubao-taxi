@@ -8,6 +8,80 @@ import {labBody} from '../src/study.mjs'
 import {trafficLoops} from '../../backend/src/assets.mjs'
 import {e,html} from '../src/icons.mjs'
 
+test('Only a deliberate start can retain an early phrase and closing, cancelling or rearming never replays it',()=>{
+  let socket
+  const audio=[]
+  class LocalSocket{
+    static OPEN=1
+    readyState=1
+    constructor(){socket=this}
+    send(data){if(typeof data!=='string')audio.push(data)}
+  }
+  const status=[]
+  const scope={WebSocket:LocalSocket,location:{host:'localhost'},performance,postMessage(e){if(e.type==='frame')status.push(e.frame.frame.type)}}
+  runInNewContext(readFileSync(new URL('../public/ride-worker.js',import.meta.url),'utf8'),scope)
+  const send=data=>scope.onmessage({data})
+  const input={close(){}}
+  const frame=(pcm,rms=.1)=>input.onmessage({currentTarget:input,data:{pcm,rms}})
+  const begin=()=>send({type:'send',payload:{type:'start'}})
+  const arm=value=>send({type:'arm',value})
+  send({type:'media',input,output:{postMessage(){},close(){}}})
+  frame(0)
+  begin()
+  frame(1)
+  send({type:'send',payload:{type:'mute',value:true}})
+  arm(true)
+  arm(false)
+  begin()
+  frame(2)
+  socket.onmessage({data:JSON.stringify({type:'voice',frame:{type:'disconnected'}})})
+  arm(true)
+  arm(false)
+  begin()
+  for(let i=0;i<2000;i++)frame(3)
+  arm(true)
+  arm(false)
+  begin()
+  for(let i=0;i<90;i++)frame(4,0)
+  frame(5,.002)
+  socket.onmessage({data:JSON.stringify({type:'voice',frame:{type:'retry',stage:'handshake'}})})
+  for(let i=0;i<90;i++)frame(6,0)
+  assert.deepEqual(audio,[])
+  arm(true)
+  arm(true)
+  assert.deepEqual(audio,[])
+  frame(7)
+  assert.deepEqual(audio,[4])
+  socket.onmessage({data:JSON.stringify({type:'voice',frame:{type:'input.ready'}})})
+  assert.ok(!status.includes('input.ready'))
+  for(let i=0;i<50;i++)frame(8,0)
+  assert.equal(status.at(-1),'input.ready')
+  assert.deepEqual(audio,[...Array(12).fill(4),5,...Array(12).fill(6),7,...Array(25).fill(8)])
+  arm(false)
+  begin()
+  frame(9)
+  arm(true)
+  send({type:'send',payload:{type:'mute',value:true}})
+  arm(true)
+  frame(10)
+  assert.deepEqual(audio.slice(-2),[8,10])
+  arm(false)
+  begin()
+  for(let i=0;i<160;i++)frame(11,.001+(i%3)*.0001)
+  arm(true)
+  frame(12)
+  assert.deepEqual(audio.slice(-2),[10,12])
+  arm(false)
+  begin()
+  for(let i=0;i<100;i++)frame(13,.0008)
+  frame(14,.002)
+  for(let i=0;i<100;i++)frame(15,.0008)
+  arm(true)
+  for(let i=0;i<30;i++)frame(16,0)
+  assert.equal(audio.filter(i=>i===14).length,1)
+  assert.equal(audio.filter(i=>i===13).length,12)
+})
+
 function capture(rate,target=16000){
   let Source
   const packets=[]
@@ -75,8 +149,78 @@ function speaker(rate=48000){
     }
     return out
   }
-  return {s,states,events,post,render}
+  const level=(id,loud)=>player.port.onmessage({data:{type:'level',id,loud}})
+  return {s,states,events,post,render,level}
 }
+test('A new reply waits through speech and a short pause, without losing its beginning or acknowledging it early',()=>{
+  for(const rate of [16000,44100,48000]){
+    const {post,level,events,render}=speaker(rate)
+    const frame=rate/50
+    const voice=new Int16Array(2400).fill(8192)
+    level(undefined,true)
+    render(frame)
+    level(undefined,true)
+    post('pcm','reply',voice)
+    post('end','reply')
+    assert.ok(!render(frame*20).some(Boolean))
+    for(let i=0;i<20;i++){
+      level('reply',true)
+      assert.ok(!render(frame).some(Boolean))
+    }
+    assert.deepEqual(events,[])
+    const heard=render(rate)
+    assert.ok(heard.findIndex(Boolean)>frame*24)
+    assert.ok(Math.abs(heard.filter(v=>v===.25).length-rate/10)<=1)
+    assert.deepEqual(events.map(e=>e.phase),['start','audible','finish'])
+  }
+})
+test('An interrupted queued reply never becomes audible, and a single spike does not stall a later answer',()=>{
+  const {post,level,events,render}=speaker()
+  const sound=new Int16Array(2400).fill(8192)
+  level(undefined,true)
+  render(960)
+  level(undefined,true)
+  post('pcm','old',sound)
+  render(9600)
+  post('clear')
+  assert.ok(!render(48000).some(Boolean))
+  assert.deepEqual(events,[])
+  level(undefined,true)
+  post('pcm','next',sound)
+  assert.equal(render(1920).findIndex(Boolean),960)
+  assert.equal(events.at(-1).id,'next')
+})
+test('Sustained driver speech softens only the current voice, without cutting a short acknowledgement',()=>{
+  const {level,render,post,events}=speaker()
+  const sound=new Int16Array(24000*4).fill(8192)
+  post('pcm','a',sound)
+  render(1920)
+  const drive=(on,frames)=>{
+    let out
+    for(let i=0;i<frames;i++){
+      level('a',on)
+      out=render(960)
+    }
+    return out.at(-1)
+  }
+  const base=drive(false,1)
+  assert.equal(base,.25)
+  assert.ok(drive(true,1)>.99*base)
+  assert.ok(drive(true,8)>.75*base)
+  assert.ok(drive(false,50)>.98*base)
+  const reduced=drive(true,34)
+  assert.ok(reduced>0&&reduced<.3*base)
+  assert.ok(drive(false,75)>.98*base)
+  drive(true,22)
+  post('end','a')
+  render(9600)
+  const done=events.find(e=>e.phase==='finish')
+  assert.ok(done.softenedAt>0&&done.softenedAt<done.lastAudible)
+  post('pcm','b',sound)
+  level('a',true)
+  assert.equal(render(1920).at(-1),base)
+  assert.deepEqual(events.filter(e=>e.phase==='audible').map(e=>e.id),['a','b'])
+})
 for(const initial of ['running','suspended']){
   test('Opening music is queued before microphone access with audio '+initial,async t=>{
     const starts=[],requests=[],notices=[]
@@ -239,15 +383,31 @@ test('Traffic circuits close without a seam and turn instructions are handed cor
 test('Lab separates rejected handoffs from executed tools and shows the latest microphone status',()=>{
   const t={turn:8,source:'voice',changes:[],tasks:[],tools:[],normalize:[],blocking:[],timeline:[
     {type:'provider.bound',mode:'steer',from:5,queryOnly:true,ms:1},
-    {type:'provider.rejected',reason:'not_bound',name:'plan_trip',ms:400}]}
+    {type:'provider.rejected',reason:'not_bound',name:'spawn_thinking',ms:400}]}
   const events=[{type:'voice.connected',provider:'doubao-seeduplex',seq:2,ms:4},
     {type:'voice.input',seq:3,ms:6},{type:'voice.input_issue',stage:'no_transcript',seq:4,ms:8000},
     {type:'provider.rejected',reason:'not_bound',seq:5,ms:9000}]
   const lab={view:{id:'a',events,turns:[t],final:{},ambient:[]},follow:true}
   const out=labBody('lab',{turnText:new Map()},lab)
-  for(const text of ['另有 1 次请求未进入工具','续接第 5 轮的查询','没有关联到本轮执行任务','plan_trip · not_bound','语音输入 · 豆包','收到声音，未收到转写'])
+  for(const text of ['另有 1 次请求未进入工具','续接第 5 轮的查询','没有关联到本轮执行任务','spawn_thinking · not_bound','语音输入 · 豆包','收到声音，未收到转写'])
     assert.ok(out.includes(text),text)
 })
+test('The lab distinguishes adding context, hearing mail and returning task results without exposing content',()=>{
+  const events=[
+    {type:'mail.result',stage:'receive',outcome:'completed'},
+    {type:'mail.result',stage:'read',outcome:'completed'},
+    {type:'notice.deferred',kind:'skill',content:'内文不应外显'}
+  ].map((event,i)=>({...event,seq:i+1,ms:i*1000}))
+  const lab={view:{id:'a',events,turns:[],final:{},ambient:[]},follow:true}
+  const view=()=>labBody('lab',{turnText:new Map()},lab)
+  assert.match(view(),/消息提醒与邮件.*收信.*读信.*消息提醒.*已加入对话上下文/)
+  assert.doesNotMatch(view(),/已听到来信|已通过原请求回传|已提交播报|内文不应外显/)
+  events.push({type:'mail.heard',turn:1,ms:5000,seq:4,content:'内文不应外显'},
+    {type:'notice.confirmed',count:1,ms:6100,seq:5})
+  assert.match(view(),/已听到来信.*任务结果.*已通过原请求回传/)
+  assert.doesNotMatch(view(),/内文不应外显|已提交播报|等待消息/)
+})
+
 test('Drawer journal escapes speech labels, skips private or historic wording and renders only explicit changes',()=>{
   const message='<img src=x onerror=invalid()>'
   const d={turnText:new Map([[1,{input:message,response:message}]])}
@@ -299,11 +459,44 @@ test('An acknowledgement and later answer keep one playback id and release the m
 test('A local-only evaluation and a separate failed speech trial cannot look like a full live pass',()=>{
   const tests={count:4,passed:4}
   const local={id:'date',build:'12345678',at:Date.now(),ok:true,version:'v9',backend:tests,client:tests,vendor:tests,
-    execution:tests,direct:tests,game:{ok:true,orders:3,cards:11,max:1},media:{},paired:{},
+    cabin:{ok:true,views:29,sizes:9},conversation:{ok:true},
+    execution:tests,direct:tests,game:{ok:true,runs:2,variants:2,departed:true,erased:true},media:{},paired:{},
     samples:[{id:'stream-01',ok:false,version:'v9',at:Date.now()}]}
   const output=labBody('scores',{report:{data:{local}}},{})
   assert.match(output,/本地验收通过/)
+  assert.match(output,/29 个视图 · 9 种尺寸/)
+  assert.match(output,/行程提醒与模拟邮件/)
+  assert.doesNotMatch(output,/触发接话|无人回应/)
+  assert.match(output,/不含在线模型等待时间/)
   assert.match(output,/本次未通过/)
-  assert.match(output,/11 张卡/)
+  assert.match(output,/2 趟模拟行程/)
+  assert.doesNotMatch(output,/张卡|逐张需求|undefined|NaN/)
   assert.doesNotMatch(output,/历史回归通过/)
+})
+
+test('A multi-turn trip reports each turn under its scenario and uses the recorded scenario count',()=>{
+  const trip={build:'12345678',at:Date.now(),ok:true,current:true,completed:8,total:8,passed:9,checkCount:9,
+    latency:{},tools:3,replies:2,waiting:0,rejected:0,failed:0,
+    rows:[{index:11,scenario:8,tools:2,complete:false},{index:12,scenario:8,tools:1,complete:true}]}
+  const output=labBody('scores',{report:{data:{liveTrips:[trip]}}},{})
+  assert.match(output,/完成场景.*8 \/ 8/)
+  assert.match(output,/第 11 轮　外卖配送.*未完成.*第 12 轮　外卖配送.*状态达成/)
+  assert.doesNotMatch(output,/需求达成|undefined|NaN/)
+})
+
+test('An incomplete live evaluation shows the recorded service and separates missing runs from failed checks',()=>{
+  const metric={p50:null,p95:null}
+  const summary={count:0,passed:0,checks:0}
+  const bench={...summary,turns:0,replied:0,effective:0,state:0,speech:0,firstAudio:metric,release:metric}
+  const data={build:'12345678',at:Date.now(),version:'v9',voiceModel:'service-under-test',gates:{jd:false,cabin:false},
+    paired:[],judge:{count:0,hard:0,unavailable:0,positive:0},live:{original:bench,latest:bench,groups:[],remaining:96,recovered:0},
+    jd:{...summary,count:2,checks:1,metrics:{toolMs:metric,barge:metric,voiceTokens:0,calls:0,planInput:0,planOutput:0},
+      rows:[{id:'basic',passed:false},{id:'window',checks:1,passed:false}]},
+    execution:{...summary,turns:611,noTool:269,calls:342,checkpoints:40},tests:summary,vendor:summary,direct:summary,trips:summary,zones:summary}
+  const output=labBody('scores',{report:{data}}, {})
+  assert.match(output,/service-under-test/)
+  assert.match(output,/完整验收尚未通过/)
+  assert.match(output,/data-case="basic".*?未测/)
+  assert.match(output,/data-case="window".*?1 项 · 未通过/)
+  assert.doesNotMatch(output,/undefined|NaN|豆包语音历史回归/)
 })

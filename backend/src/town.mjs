@@ -2,10 +2,21 @@ import { readFileSync } from 'node:fs'
 
 export const town = JSON.parse(readFileSync(new URL('../../美术/导航/navigation.json', import.meta.url), 'utf8').replace(/^\uFEFF/, ''))
 const { nodes, edges, places, roads } = town
+export const chargingStations=places.filter(p=>p.kind==='充电站')
+const categories=new Map([['快充站','充电站'],['充电桩','充电站'],['快充桩','充电站']])
+const placeName=q=>{
+  const name=q.trim().replace(/^青湾镇/,'').trim()
+  return categories.get(name)||name
+}
+export function stationFor(name,node){
+  const key=placeName(name)
+  return chargingStations.find(p=>p.node===node&&(p.name===key||p.id===key||p.kind===key))
+}
+export const townForecast=Object.freeze({city:'青湾镇',dayweather:'多云',daytemp:'6',nighttemp:'1',daywind:'南',daypower:'2'})
 export const byName = new Map(places.flatMap(p => [[p.id,p.node],[p.name,p.node],[p.kind,p.node]]))
 for (const [alias, node] of Object.entries({ '车站':29, '青湾火车站':29, '火车站':29,'镇图书馆':39,'码头':24,
   '青柠咖啡':20,'桥下咖啡':24,'浅焙工坊':22,'山岸咖啡':40,'春风药房':14,'长青药房':43,'北山药房':2,
-  '小满食堂':42,'辣子小馆':43,'禾木素面':39,'湖滨面馆':22,'充电站1号店':34,'运河快充站':24,
+  '小满食堂':42,'辣子小馆':43,'禾木素面':39,'湖滨面馆':22,
   '松林加油站':44,'南门便利店':45,'白堤停车场':22,'杭州东站停车场':29,'湖畔书屋':39,'晚风茶社':20,
   '炭火小院':42,'南风烤肉':44,'青湾站停车场':29,'老街烧烤':14
 })) byName.set(alias,node)
@@ -68,7 +79,9 @@ export const gameLocation = node => ({
 export function useTown(world, position) {
   const { services }=world
   world.placeNames=places.map(p=>p.name)
-  const placeName = q => q.trim().replace(/^青湾镇/,'').trim()
+  world.setSites('充电站',chargingStations.map(({id,name,node})=>({
+    id,name,address:roads[links[node][0].road].name,location:project(node)
+  })))
   const resolve = q => byName.get(placeName(q))
   services.resolvePlace = world.resolvePlace = q => {
     const n=resolve(q)
@@ -84,16 +97,17 @@ export function useTown(world, position) {
   world.quote=(id,minutes) => {
     const shop=quote(id,minutes)
     if (!shop) return null
-    const {node,next,strategy}=position()
+    const {node,next,strategy,approach}=position()
+    const {anchor=node,distance=0}=approach?.()??{}
     const via=resolve(shop.name)
-    const first=pathBetween(node,via,strategy)
+    const first=pathBetween(anchor,via,strategy)
     if (!first) return null
-    const extra=first.duration+pathBetween(via,next,strategy).duration-pathBetween(node,next,strategy).duration
+    const extra=first.duration+pathBetween(via,next,strategy).duration-pathBetween(anchor,next,strategy).duration
     const seconds=Math.max(0, extra)+shop.seconds
     const arrival=minutes+Math.ceil((first.duration + shop.seconds/2)/60)
-    return {...shop,seconds,distance:first.distance,open:shop.closes===24 || (arrival>=480 && arrival<shop.closes*60)}
+    return {...shop,seconds,distance:Math.round(distance+first.distance),open:shop.closes===24 || (arrival>=480 && arrival<shop.closes*60)}
   }
-  world.offers=(query,minutes)=>offers(query,minutes).map(s=>world.quote(s.id,minutes)).filter(Boolean)
+  world.offers=(query,minutes)=>offers(placeName(query),minutes).map(s=>world.quote(s.id,minutes)).filter(Boolean)
   services.searchPlaces=world.searchPlaces=query=>{
     query=placeName(query)
     if(!query)return []
@@ -113,7 +127,7 @@ export function useTown(world, position) {
     const query=typeof city==='string'?city.trim():''
     const local=query==='青湾镇'||query==='青湾'||world.placeNames.includes(placeName(query))
     if(!local)return weather(city)
-    return {city:'青湾镇',dayweather:'多云',daytemp:'24',nighttemp:'18',daywind:'南',daypower:'2'}
+    return {...townForecast}
   }
   return world
 }

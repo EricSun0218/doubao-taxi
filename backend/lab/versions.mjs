@@ -15,7 +15,7 @@ export function textCases(policy,set=[...holdout,...validation]){
     return {...c,expected:{tools:['vehicle_closure_control'],changes:{[key]:1},driving:true,speech:'simulation'}}
   })
 }
-export const textPolicy=version=>version==='v9'?'simulated':'strict'
+export const textPolicy=version=>versions[version]?.simulated?'simulated':'strict'
 const code=paths=>digest(paths.map(path=>readFileSync(new URL(path,import.meta.url),'utf8').replaceAll('\r','')))
 const runtimeFiles=folder=>readdirSync(new URL(folder,import.meta.url),{recursive:true})
   .map(name=>name.replaceAll('\\','/')).filter(name=>/\.(?:m?js|json)$/.test(name)&&!/(?:^|\/)test\//.test(name))

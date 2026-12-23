@@ -13,6 +13,5 @@ export function canonicalTrack(playlist,query){
   if(!term)return query
   const matches=playlist.filter(({artist,title})=>[title,artist+title,title+artist,artist+'的'+title].some(t=>simplify(t)===term))
   if(matches.length===1)return matches[0].title
-  const mood=playlist.filter(t=>t.mood?.split(' ').some(m=>term.includes(m)))
-  return mood.length===1?mood[0].title:query
+  return query
 }

@@ -2,6 +2,24 @@ import rtc from '@roamhq/wrtc'
 
 const {RTCAudioSource,RTCAudioSink}=rtc.nonstandard
 
+// Codex V3 accepts up to 500 UTF-8 bytes per append. Fill from the end so
+// the only speakable packet cannot be just the last byte of a long result.
+function contextParts(text){
+  const points=Array.from(text),parts=[]
+  let end=points.length,n=0
+  for(let i=end-1;i>=0;i--){
+    const bytes=Buffer.byteLength(points[i])
+    if(n+bytes>500){
+      parts.push(points.slice(i+1,end).join(''))
+      end=i+1
+      n=0
+    }
+    n+=bytes
+  }
+  if(end)parts.push(points.slice(0,end).join(''))
+  return parts.reverse()
+}
+
 // Remote audio arrives in 10 ms blocks. Mix and integrate channel samples
 // over the exact output intervals so 8, 16, 32 and 48 kHz all yield 24 kHz.
 function decoded({samples,sampleRate,channelCount},frame,offset){
@@ -20,9 +38,12 @@ function decoded({samples,sampleRate,channelCount},frame,offset){
 // No physical device is opened. The parent owns the Codex login, this
 // process receives just the WebRTC answer and the driver's mono PCM.
 export class MediaBridge{
+  appends=new Map()
   constructor(send){
     this.send=send
     this.pending=[]
+    this.queued=0
+    this.quiet=0
     this.offset=0
     this.pc=new rtc.RTCPeerConnection({iceServers:[]})
     this.source=new RTCAudioSource()
@@ -55,32 +76,51 @@ export class MediaBridge{
       if(typeof data!=='string'||data.length>65536)return
       try{
         const msg=JSON.parse(data)
-        if(typeof msg?.type==='string')this.send('packet',msg)
+        if(typeof msg?.type==='string')this.packet(msg)
       }catch{}
     }
     const offer=await this.pc.createOffer()
     await this.pc.setLocalDescription(offer)
     return offer.sdp
   }
+  packet(msg){
+    if(msg.type==='delegation.context.appended'){
+      // The ordered data channel acknowledges packets. The parent tracks
+      // logical updates, including quiet progress on the same delegation.
+      const id=msg.delegation_item_id,queue=this.appends.get(id)
+      if(!queue||--queue[0]>0)return
+      queue.shift()
+      if(!queue.length)this.appends.delete(id)
+    }
+    this.send('packet',msg)
+  }
   context({id,text,speak}){
     if(this.channel?.readyState!=='open'||typeof text!=='string')throw Error('codex_disconnected')
     const type=id?'delegation.context.append':'session.context.append'
-    // Same 500-byte UTF-8 limit as Codex's V3 context append. A code point
-    // is never split between chunks, including in names on the town map.
-    const send=value=>this.channel.send(JSON.stringify({type,delegation_item_id:id||undefined,
-      channel:speak?'speakable':undefined,content:[{type:'input_text',text:value}]}))
-    let part='',n=0
-    for(const c of text){
-      const bytes=Buffer.byteLength(c)
-      if(n+bytes>500){send(part);part='';n=0}
-      part+=c
-      n+=bytes
+    const parts=contextParts(text)
+    if(id&&parts.length){
+      const queue=this.appends.get(id)||[]
+      queue.push(parts.length)
+      this.appends.set(id,queue)
     }
-    if(part)send(part)
+    for(const [i,value] of parts.entries())this.channel.send(JSON.stringify({type,delegation_item_id:id||undefined,
+      channel:speak&&i===parts.length-1?'speakable':undefined,content:[{type:'input_text',text:value}]}))
   }
   async answer(sdp){
     await this.pc.setRemoteDescription({type:'answer',sdp})
     this.start()
+  }
+  append(pcm){
+    // WebRTC consumes audio in real time. When the browser flushes the
+    // first words after connection, drain that lead during sustained
+    // silence. Keep the turn boundary and every voiced packet intact.
+    if(this.queued>320*10){
+      this.quiet+=pcm.length
+      for(let i=0;i<pcm.length;i+=2)if(Math.abs(pcm.readInt16LE(i))>128){this.quiet=0;break}
+      if(this.quiet>32000*1.2)return
+    }else this.quiet=0
+    this.queued+=pcm.length
+    this.pending.push(pcm)
   }
   start(){
     let next=performance.now()
@@ -93,6 +133,7 @@ export class MediaBridge{
         const copied=block.copy(packet,used,this.offset)
         this.offset+=copied
         used+=copied
+        this.queued-=copied
         if(this.offset===block.length){this.pending.shift();this.offset=0}
       }
       this.source.onData({samples,sampleRate:16000,bitsPerSample:16,channelCount:1,numberOfFrames:160})
@@ -113,6 +154,7 @@ export class MediaBridge{
     this.closed=true
     clearTimeout(this.timer)
     this.pending.length=0
+    this.appends.clear()
     this.sink?.stop()
     this.track.stop()
     this.pc.close()
@@ -132,7 +174,7 @@ if(import.meta.main){
       if(op==='offer')post('offer',await bridge.offer())
       if(op==='answer'){await bridge.answer(data);post('answer',true)}
       if(op==='context')bridge.context(data)
-      if(op==='pcm')bridge.pending.push(data)
+      if(op==='pcm')bridge.append(data)
       if(op==='close'){bridge.close();process.disconnect()}
     }catch{post('fault','media_error')}
   })

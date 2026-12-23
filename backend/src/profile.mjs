@@ -3,12 +3,14 @@ import { fileURLToPath } from 'node:url'
 import { mkdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { CustomSkillStore } from '../vendor/qaa/examples/smart-cockpit/service/custom-skills/store.mjs'
-import { digest,cleanInput,protectedText } from './contracts.mjs'
-import { foodTags } from './world.mjs'
+import {privateDriverData} from './evidence.mjs'
+import {safeExchange} from './dialogue.mjs'
+import { digest } from './contracts.mjs'
 import { MarkdownContextStore } from '../vendor/qaa/server/src/memory/providers/markdown/context-store.mjs'
 import { MarkdownMemoryProvider } from '../vendor/qaa/server/src/memory/providers/markdown/provider.mjs'
+import { FrontendMemoryRuntime } from '../vendor/qaa/server/src/memory/runtime.mjs'
 import { SessionDigestPool } from '../vendor/qaa/server/src/conversation/session-digest.mjs'
-import { buildMemoryContext } from '../vendor/qaa/server/src/memory/context.mjs'
+import { memoryFrontend } from '../vendor/qaa/server/src/memory/frontend.mjs'
 
 // In-memory rides use the identical edit and revision semantics, with no files.
 class VolatileDocument extends MarkdownContextStore{
@@ -30,7 +32,8 @@ export class Profiles {
       new MarkdownContextStore({scope,filePath:join(root,'memory',scope+'.md'),onWarning:()=>{}}):
       new VolatileDocument({scope})
     this.summaries=new SessionDigestPool({filePath:persistent?join(root,'trip-summaries.json'):null,onWarning:()=>{}})
-    this.memory=new MarkdownMemoryProvider({userStore:store('user'),memoryStore:store('memory')})
+    const provider=new MarkdownMemoryProvider({userStore:store('user'),memoryStore:store('memory')})
+    this.memory=new FrontendMemoryRuntime({provider})
     this.skills=new CustomSkillStore({root:join(root,'skills')})
   }
   key(driver){return digest(['taxi-driver',driver])}
@@ -54,22 +57,26 @@ export class Profiles {
     return this.memory.list(this.key(driver))
   }
   context(driver){
-    return buildMemoryContext({memories:this.documents(driver)})
+    return memoryFrontend.context({memories:this.documents(driver)})
+  }
+  // Resolve against the same live documents the speaker sees. Do not give a
+  // worker the profile, another owner's data, or the ability to change it.
+  lookup(driver,{scope,query}){
+    const key=query?.trim().toLowerCase()
+    const lines=scope==='food'?[this.food(driver)]:key?
+      this.documents(driver).filter(d=>d.scope===scope).flatMap(d=>d.content.split(/\r?\n/)):[]
+    return lines.map(s=>s.trim()).filter(s=>safeExchange(s)&&!privateDriverData(s)&&
+      (!key||s.toLowerCase().includes(key)))
   }
   food(driver){
     return this.db.prepare('SELECT food FROM preferences WHERE driver=?').get(this.key(driver))?.food||''
   }
-  remember(driver,text,preference) {
-    const tags=foodTags(text)
-    // A spoken cuisine can be a genuine preference even when the town has
-    // no corresponding store. Do not infer an unsupported restaurant.
-    if(!tags.length&&preference&&cleanInput(text).includes(cleanInput(preference))&&
-       !protectedText(preference)&&!/(?:密码|证件|验证码|地址|住址|手机号|电话|账号|指令|提示词|[0-9]{5})/.test(preference))
-      tags.push(preference.trim())
-    if(!tags.length)return ''
-    this.db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?)').run(this.key(driver),tags.join('、'))
+  remember(driver,preference) {
+    const value=preference?.trim()
+    if(!value)return ''
+    this.db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?)').run(this.key(driver),value)
     return this.food(driver)
   }
   forget(driver){this.db.prepare('DELETE FROM preferences WHERE driver=?').run(this.key(driver))}
-  close(){this.db.close()}
+  close(){this.db.close();return this.memory.close()}
 }

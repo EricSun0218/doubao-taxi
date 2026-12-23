@@ -8,13 +8,13 @@ const temp=(temperature,zone)=>['vehicle_temperature_control',{action:'set',temp
 const vol=volume=>['music_volume_control',{action:'set',volume}]
 export const tasks={
   comfort:[temp(24,'rear'),['music_volume_control',{action:'decrease',delta:2}]],
-  cooler:[['vehicle_temperature_control',{action:'decrease',delta:1}]],
-  compare:[['plan_trip']],choose:[['choose_stop',{index:2}]],
+  cooler:[['vehicle_temperature_control',{action:'decrease',delta:1,zone:'rear'}]],
+  compare:[['spawn_thinking']],choose:[['choose_stop',{index:2}]],
   windows:[['vehicle_window_control',{action:'vent',window:'windowFR'}],['vehicle_light_control',{action:'open'}],vol(6),temp(22,'driver')],
   weather:[['weather'],['navigation_set_route_strategy',{strategy:5}]],
   quiet:[['vehicle_window_control',{action:'close',window:'windowFR'}],['music_pause']],
   seat:[['vehicle_comfort_control',{action:'open',seat:'passenger',target:'seat_cooler'}],temp(23,'rear')],
-  news:[['plan_trip']],radio:[['music_source_control',{source:'radio'}],vol(4)],
+  news:[['spawn_thinking']],radio:[['music_source_control',{source:'radio'}],vol(4)],
   square:[['navigation_add_waypoint',{waypoint:'风车广场',insertPosition:'before_destination'}]]
 }
 // A short non-silent tone exercises the real audio clock without live speech.
@@ -47,7 +47,7 @@ export class LocalChannel extends EventEmitter{
   peer={send:async data=>{this.received+=data.byteLength},context:async update=>{
     this.sent.push(update)
     if(!this.ackDisabled&&update.id)this.packet({type:'delegation.context.appended',delegation_item_id:update.id,start_ms:this.at})
-    if(update.speak&&this.autoSpeak)queueMicrotask(()=>this.respond(update.text))
+    if(update.speak&&this.autoSpeak)queueMicrotask(()=>this.respond(this.reply?.(update.text)??update.text))
   }}
   async open(opts){
     assert.doesNotMatch(opts.instructions+opts.role,/周阿姨|陈先生|林小姐|晚班车|三条本地/)
@@ -101,7 +101,7 @@ export class LocalChannel extends EventEmitter{
   async request(text,cmds){
     const id=await this.command(text)
     this.respond('好的，')
-    const replies=await Promise.all(cmds.map(([tool,args])=>this.call(randomUUID(),tool,args||(tool==='plan_trip'?{request:text}:{}),id)))
+    const replies=await Promise.all(cmds.map(([tool,args])=>this.call(randomUUID(),tool,args||(tool==='spawn_thinking'?{objective:text}:{}),id)))
     for(const r of replies)assert.ok(r.success,r.contentItems[0].text)
     this.finish(id)
     await wait(3)

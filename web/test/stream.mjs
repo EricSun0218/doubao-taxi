@@ -13,7 +13,7 @@ const budget=admission()
 const prompt='请把后排的空调调到二十四度。'
 const audio=await phrase(prompt)
 await withBrowser(async({page,log,click,until,one,browser})=>{
-  const data={...stamp(),at:new Date().toISOString(),browser:browser.version(),budget,synthetic:true}
+  const data={...stamp(),at:new Date().toISOString(),browser:await browser.version(),budget,synthetic:true}
   const trace=()=>log.flatMap(x=>x.event?[x.event]:[])
   const event=type=>trace().find(e=>e.type===type)
   const fault=()=>log.find(x=>x.frame?.type==='fault'||x.type==='error')
@@ -23,7 +23,7 @@ await withBrowser(async({page,log,click,until,one,browser})=>{
     await click('start')
     await until(()=>one('started')||fault(),45000,'connection')
     if(fault())throw Error(fault().frame?.code||fault().code)
-    await page.waitForSelector('#passenger[data-card="1"] p',{timeout:26000})
+    await until(()=>one('drive')?.pose.odometer>0,26000,'departure')
     await page.evaluate(pcm=>{
       sim.renderTimes=[]
       sim.micButton=document.querySelector('[data-action="mute"]')

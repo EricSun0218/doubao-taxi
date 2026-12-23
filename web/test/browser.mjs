@@ -1,5 +1,6 @@
 import {clientBuild} from '../revision.mjs'
-import {chromium} from 'playwright-core'
+import {stamp} from '../../backend/scripts/build-id.mjs'
+import {launchChrome} from './chrome.mjs'
 import {serve} from '../../backend/src/server.mjs'
 import {assets} from '../../backend/src/assets.mjs'
 import {evidenceReport} from '../../backend/src/inspection.mjs'
@@ -15,34 +16,40 @@ const records=fileURLToPath(new URL('../../内部验收/浏览器/',import.meta.
 export async function record(name,data){
   if(!/^[a-z0-9-]+$/.test(name))throw Error('invalid_evidence_name')
   await mkdir(records,{recursive:true})
-  await writeFile(join(records,name+'.json'),JSON.stringify({...data,clientBuild:revision},null,2))
+  await writeFile(join(records,name+'.json'),JSON.stringify({build:stamp().build,...data,clientBuild:revision},null,2))
 }
-export async function withBrowser(run,{width=1366,height=768,channel='chrome',persistent=false,pickWording,voiceOptions,beforeLoad}={}){
+export async function withBrowser(run,{width=1366,height=768,persistent=false,profileRoot,voiceOptions,mailRequest,beforeLoad}={}){
   await mkdir(pictures,{recursive:true})
   const base=await realpath(tmpdir())
   const root=await realpath(await mkdtemp(join(base,'taxi-browser-')))
   let browser,server
   try{
-    server=await serve({port:0,root,persistent,assets,pickWording,voiceOptions,report:()=>evidenceReport()})
-    browser=await chromium.launch({channel,headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream',
-      '--disable-background-timer-throttling','--enable-unsafe-swiftshader','--mute-audio']})
-    const page=await browser.newPage({viewport:{width,height},locale:'zh-CN',reducedMotion:'reduce'})
+    server=await serve({port:0,root:profileRoot??root,persistent,assets,voiceOptions,mailRequest,report:()=>evidenceReport()})
+    browser=await launchChrome(width,height)
+    const page=await browser.newPage()
+    await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}])
     const errors=[],notes=[],log=[],sent=[]
     let packets=0,bytes=0
     page.setDefaultTimeout(10500)
     page.on('pageerror',e=>{errors.push(e.message);console.warn('PAGE',e.stack?.slice(0,380))})
     page.on('console',msg=>{
       if(msg.type()==='error'){errors.push(msg.text().slice(0,180));console.warn('BROWSER',msg.text().slice(0,180))}
-      if(msg.type()==='warning'&&notes.length<8)notes.push(msg.text().slice(0,130))
+      if(msg.type()==='warn'&&notes.length<8)notes.push(msg.text().slice(0,130))
     })
     page.on('response',res=>{if(res.status()>=400)console.warn('HTTP',res.status(),new URL(res.url()).pathname)})
-    page.on('websocket',sock=>{
+    // Each ride owns a dedicated worker. Attach before its first frame and
+    // keep the session correlation local to that connection on every reload.
+    page.on('workercreated',worker=>{
+      if(!worker.url().endsWith('/ride-worker.js'))return
+      const cdp=worker.client
       let session
-      sock.on('framereceived',({payload})=>{
-        const msg=JSON.parse(payload)
+      cdp.on('Network.webSocketFrameReceived',({response})=>{
+        if(response.opcode!==1)return
+        const msg=JSON.parse(response.payloadData)
         if(msg.type==='session'){delete msg.resume;session=msg.id}
         msg.session=session
         if(msg.frame?.type==='audio'){
+          msg.receivedAt=performance.now()
           const buf=Buffer.from(msg.frame.pcm,'base64')
           let peak=0
           for(let i=0;i<buf.length-1;i+=2)peak=Math.max(peak,Math.abs(buf.readInt16LE(i)))
@@ -50,17 +57,21 @@ export async function withBrowser(run,{width=1366,height=768,channel='chrome',pe
         }
         log.push(msg)
       })
-      sock.on('framesent',({payload})=>{
-        if(typeof payload==='string'){
-          const m=JSON.parse(payload)
+      cdp.on('Network.webSocketFrameSent',({response})=>{
+        if(response.opcode===1){
+          const m=JSON.parse(response.payloadData)
           if(m.type==='hello')delete m.resume
           sent.push(m)
-        }else{packets++;bytes+=payload.length}
+        }else if(response.opcode===2){
+          packets++
+          bytes+=Buffer.byteLength(response.payloadData,'base64')
+        }
       })
+      cdp.send('Network.enable').catch(error=>errors.push(error.message))
     })
     // A synthetic input at the browser's getUserMedia boundary. The original
     // capture API is never invoked, even on permission and recovery paths.
-    await page.addInitScript(()=>{
+    await page.evaluateOnNewDocument(()=>{
       const input=window.sim={deny:true,count:0,tracks:[]}
       // The game deliberately skips animation callbacks when parked. Count
       // only frames with an actual color clear on the main scene canvas.
@@ -109,7 +120,14 @@ export async function withBrowser(run,{width=1366,height=768,channel='chrome',pe
           super(...args)
           this.addEventListener('message',({data})=>{
             if(data.type!=='playout')return
-            if(data.phase==='finish')mix.buffers+=data.packets
+            if(data.phase==='finish'){
+              mix.buffers+=data.packets
+              if(input.probe&&Number.isFinite(data.lastAudible)){
+                input.probe.ends[data.id]=Math.round(1000*(data.lastAudible-input.probe.start))
+                if(Number.isFinite(data.softenedAt))
+                  input.probe.softened[data.id]=Math.round(1000*(data.softenedAt-input.probe.start))
+              }
+            }
             if(data.phase==='audible'&&input.probe?.firstReplyMs===null){
               input.probe.firstReplyMs=Math.round(1000*(data.at-input.probe.end))
             }
@@ -140,7 +158,9 @@ export async function withBrowser(run,{width=1366,height=768,channel='chrome',pe
         const source=ctx.createBufferSource()
         const end=buffer.getChannelData(0).findLastIndex(v=>Math.abs(v)>.01)
         if(end<0)throw Error('empty_synthetic_input')
-        input.probe={end:input.playout.currentTime+.08+end/16000,firstReplyMs:null}
+        const begin=buffer.getChannelData(0).findIndex(v=>Math.abs(v)>.01)
+        const from=input.playout.currentTime+.08
+        input.probe={start:from+begin/16000,end:from+end/16000,ends:{},softened:{},firstReplyMs:null}
         source.buffer=buffer;source.connect(sink);source.start(ctx.currentTime+.08)
         return buffer.duration
       }
@@ -157,13 +177,20 @@ export async function withBrowser(run,{width=1366,height=768,channel='chrome',pe
     }
     const shot=async(name,wait=140)=>{
       await delay(wait)
-      await page.screenshot({path:join(pictures,name+'.png'),animations:'disabled',timeout:18000})
+      await page.screenshot({path:join(pictures,name+'.png')})
     }
-    const click=(action,more='')=>page.locator('[data-action="'+action+'"]'+more+':visible').first().click()
+    const click=(action,more='')=>page.locator('[data-action="'+action+'"]'+more+':not([hidden],[hidden] *,[inert] *)').click()
+    const look=async(dx,dy,x=976,y=460)=>{
+      await page.mouse.move(x,y)
+      await page.mouse.down()
+      await page.mouse.move(x+dx,y+dy,{steps:5})
+      await page.mouse.up()
+      await delay(600)
+    }
     const one=type=>log.findLast(f=>f.type===type)
     const load=async()=>{
       await page.goto(server.url)
-      await page.waitForSelector('#loading',{state:'hidden',timeout:25000})
+      await page.waitForSelector('#loading',{hidden:true,timeout:25000})
     }
     const freshSession=async()=>{
       const id=one('session').id
@@ -174,10 +201,10 @@ export async function withBrowser(run,{width=1366,height=768,channel='chrome',pe
     try{
       if(beforeLoad)await beforeLoad(page)
       await load()
-      await run({server,browser,freshSession,page,errors,notes,log,sent,until,one,load,shot,click,pcm:()=>({packets,bytes}),delay})
+      await run({server,browser,freshSession,page,errors,notes,log,sent,until,one,load,shot,look,click,pcm:()=>({packets,bytes}),delay})
       if(errors.length)throw Error('browser_error')
     }catch(error){
-      console.warn('page state',await page.locator('body').innerText().then(s=>s.slice(0,260)).catch(()=>''),notes.slice(0,2))
+      console.warn('page state',await page.evaluate(()=>document.body.innerText.slice(0,260)).catch(()=>''),notes.slice(0,2))
       await shot('排查-'+(process.argv[2]||'浏览器').replace(/[^a-z0-9-]/gi,'')).catch(()=>{})
       throw error
     }

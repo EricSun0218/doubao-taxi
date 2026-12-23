@@ -1,3 +1,4 @@
+// Modified for doubao-taxi. Ambiguous searches do not choose a favorite.
 import { clean, reportActivity, toolResult } from '../shared.mjs'
 
 const VOLUME_MIN = 0
@@ -250,13 +251,6 @@ function executeSource(args, context) {
   return changed(content, state)
 }
 
-function targetTrack(music, args) {
-  const query = clean(args.query).toLowerCase()
-  if (!query) return currentTrack(music)
-  const index = selectTrackByQuery(music, query)
-  return index >= 0 ? music.playlist[index] : null
-}
-
 function executeFavorite(args, context) {
   const { cockpitId, onActivity, snapshot, store } = context
   const currentState = snapshot()
@@ -281,7 +275,12 @@ function executeFavorite(args, context) {
     reportActivity(onActivity, 'music', 'music_track_changed', content)
     return changed(content, state, { track: nextFavorite })
   }
-  const track = targetTrack(currentState.music, args)
+  const query = clean(args.query).toLowerCase()
+  const matches = query ? searchSongs(currentState.music, query) : [currentTrack(currentState.music)]
+  if (matches.length > 1) {
+    return unchanged(`匹配到多首歌曲，收藏未变：${matches.map(trackText).join('；')}`, currentState, { matches })
+  }
+  const [track] = matches
   if (!track) return unchanged(`未找到与“${args.query}”相关的歌曲`, currentState)
   const state = store.update(cockpitId, ['music'], next => {
     const ids = new Set(next.music.favoriteIds || [])

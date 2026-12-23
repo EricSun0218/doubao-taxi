@@ -1,12 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {open,invoke} from './support.mjs'
-import {definitions,cancelPlanRequested} from '../src/contracts.mjs'
+import {definitions} from '../src/contracts.mjs'
 import {CockpitService} from '../vendor/qaa/examples/smart-cockpit/service/cockpit-service.mjs'
 
-test('Keep and cancel instructions are distinct for foreground references to a background lookup',()=>{
-  for(const text of ['别取消查店','先不要取消','不要停止查询','先不用取消查找'])assert.equal(cancelPlanRequested(text),false,text)
-  for(const text of ['不用找餐厅了','取消查店','停止查询','别再找餐厅了'])assert.equal(cancelPlanRequested(text),true,text)
+test('The frontend can inspect distinct jobs and cancel an explicit target without guessing',async t=>{
+  const r=await open(t,{planRun:async()=>({outcome:'unavailable',content:'无资料。',ids:[]})})
+  const requests=['查店','找一条当地新闻']
+  const tasks=await r.command(requests.join('，'),requests.map(objective=>['spawn_thinking',{objective}]))
+  const list=await invoke(r,'get_agent_task_status',{list_all:true},'别取消，先看看查到什么。')
+  assert.deepEqual(new Set(list.tasks.map(item=>item.objective)),new Set(requests))
+  assert.equal((await invoke(r,'cancel_agent_task',{},'停止查询')).ok,false)
+  assert.ok(tasks.every(t=>!r.plans.goals.get(t.taskId).cancelled))
+  assert.ok((await invoke(r,'cancel_agent_task',{task_id:tasks[0].taskId},'不用找餐厅了')).ok)
+  assert.ok(r.plans.goals.get(tasks[0].taskId).cancelled)
+  assert.ok(!r.plans.goals.get(tasks[1].taskId).cancelled)
 })
 
 test('Gateway zone instructions and skill names match the callable game tools',()=>{
@@ -14,7 +22,8 @@ test('Gateway zone instructions and skill names match the callable game tools',(
   for(const name of ['vehicle_temperature_control','vehicle_window_control','vehicle_comfort_control']){
     assert.match(tools.get(name).description,/音区规则/)
   }
-  assert.doesNotMatch(JSON.stringify(definitions),/spawn_thinking|cancel_agent_task|默认杭州|当前歌单：晴天/)
+  for(const name of ['spawn_thinking','update_agent_task','get_agent_task_status','cancel_agent_task'])assert.ok(tools.has(name))
+  assert.doesNotMatch(JSON.stringify(definitions),/默认杭州|当前歌单：晴天/)
 })
 
 test('DSH forwards native charge schedules, rear trunk and fractional volume settings',async t=>{
@@ -37,6 +46,37 @@ test('DSH forwards native charge schedules, rear trunk and fractional volume set
   }
 })
 
+test('A driver can select a specific charging plan from an actual state query and keep the other one',async t=>{
+  const r=await open(t)
+  for(const time of ['08:30','17:45']){
+    const result=await invoke(r,'vehicle_charging_control',{action:'add_schedule',schedule:{time}})
+    assert.ok(result.ok,result.content)
+  }
+  const list=async()=>(await invoke(r,'vehicle_state_query',{part:'charging'})).schedules
+  const plans=await list()
+  assert.deepEqual(plans.map(p=>p.time),['08:30','17:45'])
+  assert.ok(plans.every(p=>p.id&&p.enabled))
+  assert.ok((await invoke(r,'vehicle_charging_control',{action:'remove_schedule',scheduleId:plans[0].id})).ok)
+  assert.deepEqual(await list(),[plans[1]])
+})
+
+test('The comfort query exposes automatic controls and the skill catalog keeps workflow steps private until load',async t=>{
+  const r=await open(t)
+  for(const args of [{target:'auto_seat_climate',seat:'passenger'},{target:'auto_steering_wheel_heat'}]){
+    assert.ok((await invoke(r,'vehicle_comfort_control',{...args,action:'set',enabled:true})).ok)
+  }
+  const state=await invoke(r,'vehicle_state_query',{part:'comfort'})
+  assert.equal(state.autoSeatClimate.passenger,1)
+  assert.equal(state.autoSteeringWheelHeat,1)
+  const flow={name:'傍晚',kind:'workflow',description:'返程设置',instructions:'将后排温度设为23度。'}
+  assert.ok((await invoke(r,'custom_skill_create',flow)).ok)
+  const list=await invoke(r,'custom_skill_list')
+  assert.deepEqual(list.skills,[{name:flow.name,kind:flow.kind}])
+  assert.ok(!JSON.stringify(list).includes(flow.instructions))
+  const load=await invoke(r,'custom_skill_load',{skill_name:list.skills[0].name})
+  assert.ok(load.content.includes(flow.instructions))
+})
+
 test('A map landmark with optional fields omitted crosses DSH, can be selected, and errors remain distinct from empty results',async t=>{
   const r=await open(t)
   const search=query=>invoke(r,'navigation_search_place',{query},'查一下'+query)
@@ -48,7 +88,7 @@ test('A map landmark with optional fields omitted crosses DSH, can be selected, 
   }
   const station=await search('青湾站')
   assert.equal(station.places[0].name,'青湾站')
-  assert.ok((await invoke(r,'navigation_start',{destination:'第一个'},'导航去第一个')).ok)
+  assert.ok((await invoke(r,'navigation_start',{destination:station.places[0].name},'导航去第一个')).ok)
   const nav=r.snapshot().navigation
   assert.equal((await search('月球地铁口')).code,'no_results')
   r.world.services.searchPlaces=()=>{throw Error('test provider offline')}

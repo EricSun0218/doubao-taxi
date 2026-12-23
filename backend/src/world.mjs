@@ -69,46 +69,40 @@ export const bulletins = [
   { id:'A19', source:'市民活动中心', at:'17:52', tag:'科技', fact:'明天机器人公开课将在市民中心开放预约。' },
   { id:'A20', source:'青湾日报', at:'17:58', tag:'科技', fact:'图书馆推出了语音检索新服务。' }
 ]
-// Search and the background comparator use the same menu attributes. Match
-// whole tags so 辣 cannot answer a request for 不辣 (or vice versa).
-const dishes=[...new Set(spurs.filter(s=>s[2]==='餐厅').flatMap(s=>s[7].split(' ')))]
-  .filter(s=>s!=='辣'&&s!=='烤肉').sort((a,b)=>b.length-a.length)
-const foodPattern=new RegExp(dishes.join('|'),'g')
-export function foodTags(value=''){
-  const normalized=String(value).replace(/烤肉/g,'烧烤').replace(/吃素/g,'素食').replace(/面条/g,'面食')
-    .replace(/(?:不(?:太)?(?:能|想|可以)?吃|别放|不放|不要|忌|少)辣/g,'不辣')
-    .replace(/(?<!不)辣(?!味)/g,'辣味')
-  return [...new Set(normalized.match(foodPattern)||[])]
+// The model and both search tools share one directory. Aliases are exact
+// provider keywords, never fragments to look for in a driver's sentence.
+export const stopCatalog={
+  kinds:[...new Set(spurs.map(row=>row[2]))],
+  features:[...new Set(spurs.flatMap(row=>row[7].split(' ')))]
 }
-export function matchesFood(shop,tags){
-  if(!tags)return true
-  const features=new Set(foodTags(shop.features))
-  if(features.has('清淡'))features.add('不辣')
-  return tags.split('、').every(s=>features.has(s)||shop.features.split(' ').includes(s))
-}
-export function categoryOf(text = '') {
-  for (const [re, name] of [
-    [/药|pharmacy/i,'药店'], [/咖啡|coffee/i,'咖啡店'], [/充电|快充/,'充电站'], [/加油/,'加油站'],
-    [/奶茶/,'奶茶店'], [/餐|菜|饭|吃|面馆|素食|火锅|烧烤|restaurant/i,'餐厅'],
-    [/便利|超市/,'便利店'], [/书店/,'书店'], [/停车场/,'停车场']
-  ]) if (re.test(text)) return name
-  return foodTags(text).length?'餐厅':''
+const categoryAliases=new Map([['pharmacy','药店'],['coffee','咖啡店'],['restaurant','餐厅']])
+
+// Adjacent menu labels may be written together. Every character must be
+// covered by labels from the same listing, including any leading qualifier.
+function menuMatches(term,labels){
+  const boundaries=new Set([0])
+  for(const start of boundaries)for(const label of labels){
+    if(term.startsWith(label,start))boundaries.add(start+label.length)
+  }
+  return boundaries.has(term.length)
 }
 
 export function createWorld() {
   const locations = new Map(STOPS)
-  const shops = spurs.map(([id,name,kind,distance,delay,parking,closes,features],i) => {
+  let shops = spurs.map(([id,name,kind,distance,delay,parking,closes,features],i) => {
     const location = [(120.12 + distance / 100000).toFixed(5), (30.27 + (i % 5 - 2) * 0.001).toFixed(5)].join(',')
     locations.set(name,location)
     return { id,name,kind,location,distance,parking,closes,features,delay,address:['文三路','学院路','湖滨路'][i%3]+(i+1)+'号' }
   })
   const traffic = new Map()
   const lookup = query => {
-    const food=foodTags(query).join('、')
-    if(food&&!shops.some(s=>s.name===query))return shops.filter(s=>s.kind==='餐厅'&&matchesFood(s,food))
-    const matches = shops.filter(s => s.name.includes(query) || s.features.includes(query))
-    if (matches.length) return matches
-    return shops.filter(s => s.kind === categoryOf(query))
+    const keywords=query.normalize('NFKC').trim().split(/[、,\s]+/u).filter(Boolean)
+      .map(word=>categoryAliases.get(word.toLowerCase())||word)
+    if(!keywords.length)return []
+    return shops.filter(({name,kind,features})=>{
+      const labels=features.split(' ')
+      return keywords.every(word=>name.includes(word)||kind.includes(word)||menuMatches(word,labels))
+    })
   }
   function resolvePlace(query) {
     const raw = query.trim()
@@ -130,6 +124,12 @@ export function createWorld() {
   }
   return {
     traffic, quote, searchPlaces, resolvePlace,placeNames:[...locations.keys()],
+    // A map can supply the physical sites for a service category. Both
+    // listing and rechecking an offer must use the same site identifiers.
+    setSites(kind,sites){
+      const {delay,parking,closes,features}=shops.find(s=>s.kind===kind)
+      shops=shops.filter(s=>s.kind!==kind).concat(sites.map(site=>({...site,kind,delay,parking,closes,features})))
+    },
     offers: (query, minutes) => lookup(query).map(p => quote(p.id, minutes)),
     services: {
       resolvePlace, searchPlaces,

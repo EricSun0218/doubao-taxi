@@ -22,13 +22,10 @@ export class CodexExecutor{
     rpc.on('notice',(method,e)=>{
       const job=this.active
       if(!job)return
-      if(method==='item/completed'&&e.item?.type==='agentMessage'&&e.item.phase!=='commentary'){
-        this.afterStart(job,()=>{if(job.id===e.turnId)job.final=e.item.text})
-      }
       if(method==='turn/completed')this.afterStart(job,()=>{
         if(job!==this.active||job.id!==e.turn?.id)return
         this.active=null
-        channel.emit('notice',method,{turn:e.turn,final:job.final})
+        channel.emit('notice',method,{turn:e.turn})
       })
     })
   }

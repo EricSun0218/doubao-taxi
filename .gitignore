@@ -3,6 +3,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/架构图.svg
 !/LICENSE
 !/backend/
 !/web/

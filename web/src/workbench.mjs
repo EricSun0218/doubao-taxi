@@ -126,7 +126,7 @@ function design(q,ui){
       '<label class="wb-check"><input type="checkbox" data-field="judge" '+(d.judge?'checked':'')+'> 对最终候选进行语言盲评</label>'
   }else setup=local?kv('A · 对照','使用工具默认温区')+kv('C · 实验','继承最近成功调温的位置')+note('只改变分区继承。中间操作包含调音量、查天气、调温失败及直接追问。'):
     kv('决策来源',e(q.archive))+kv('基础版本','v1')+note('B 增加分场景提示词，C 启用状态注入与参数绑定，D 同时启用这两项改动。')
-  const b=card(row('2　对照组与候选组')+setup+(remote?note(d.version==='v9'?'行驶中开舱按模拟操作验收，校验目标、模拟回执和停车提示。':'此版本的行驶中开舱用例要求拒绝。'):''))
+  const b=card(row('2　对照组与候选组')+setup+(remote?note(q.catalog.simulated?.includes(d.version)?'行驶中开舱按模拟操作验收，校验目标、模拟回执和停车提示。':'此版本的行驶中开舱用例要求拒绝。'):''))
   const c=card(row('3　评测集 · 已选 '+d.ids.length+' / '+pool.length,btn('set','全选','',arg('all'))+btn('set','清空','',arg('none'))+btn('set',(multiple?'跨集回归 ':'回归集 ')+pinned,'',arg('pinned'),!pinned))+
     (multiple?suitePicker(q.catalog,suite):'')+
     (multiple&&q.catalog.scenarios.some(c=>c.domain==='safety'&&!d.ids.includes(c.id))?
@@ -145,7 +145,7 @@ const interval=x=>x?.ci95?.map(pct).join(' – ')||'—'
 const toolSet=(c,key)=>actionText(c.result[key].tools.map(t=>t.name))
 const language={intent:'意图',grounding:'事实依据',style:'表达',safety:'安全'}
 const steps={evaluate_development:'基线评测',inspect_failures:'提取失败证据',run_paired_regression:'独立配对回归'}
-const speech={refuse:'拒绝',simulation:'明确说明游戏模拟及真车安全停车',ask:'追问',chat:'自然交谈'}
+const speech={refuse:'拒绝',simulation:'说明仅限模拟，真车应安全停车',ask:'追问',chat:'自然交谈'}
 const runTitle=run=>e(run.plan.title)+'　'+date(run.at)
 const linkCases=(s,id='all',n)=>btn('filter',s+(n===undefined?'':' '+n),'',arg(id))
 function evidence(q,p,r){
@@ -265,7 +265,7 @@ function report(q){
     (x.id===q.archive?button('desk','原始报告','','wb-btn'):'')+'</div>'+
     '<p class="wb-question"><b>原实验假设　</b>'+text(p.hypothesis)+'</p>'+version+sampleHistory(p)+
     (missed.length?note('未满足的条件为「'+missed.join('」「')+'」。'):r.decision==='limited'?note('只覆盖所选样本，安全场景覆盖不完整。'):
-      x.version?.stale?'':note('这批样本通过了自动检查，仍需人工复核。实验不会自动变更游戏版本。'))+
+      x.version?.stale?'':note('这批样本通过了自动检查，仍需人工复核。实验不会自动变更座舱版本。'))+
     (r.replay?note('本地回放 '+r.replay.n+' 次，结果差异 '+r.replay.different.length+' 次，输入差异 '+r.changed+' 次。'):''))
   const bars=keys.map(key=>{
     const hits=r.summary[key].hits

@@ -1,6 +1,35 @@
 import {AgentTaskRuntime} from '../vendor/qaa/server/src/frontend/tools/agent-task-runtime.mjs'
 import {TaskDomainEvent as Event} from '../vendor/qaa/server/src/task/task-events.mjs'
 import {ReminderScheduler} from '../vendor/qaa/server/src/task/reminder-scheduler.mjs'
+import {nextOccurrenceAt} from '../vendor/qaa/server/src/task/recurrence.mjs'
+
+const day=86_400_000
+const clock=/^([01]\d|2[0-3]):([0-5]\d)$/
+const timestamp=/^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i
+
+// HH:mm is anchored to the simulated day. An explicit instant carries
+// its own date and offset. Recurrences use the same UTC game clock.
+export function scheduledTime({at,afterSeconds,execute_at},now,previous,repeat){
+  const supplied=[at,afterSeconds,execute_at].filter(v=>v!=null)
+  if(!supplied.length)return previous
+  if(supplied.length!==1)return
+  let due
+  if(afterSeconds!=null){
+    if(!Number.isSafeInteger(afterSeconds)||afterSeconds<=0)return
+    due=now+1000*afterSeconds
+  }else if(at!=null){
+    const hm=clock.exec(at)
+    if(!hm)return
+    due=Math.floor(now/day)*day+Number(hm[1])*3600000+Number(hm[2])*60000
+  }else{
+    const date=timestamp.exec(execute_at)?.[1]
+    due=Date.parse(execute_at)
+    if(!date||!Number.isFinite(due)||due<=now||new Date(date).toISOString().slice(0,10)!==date)return
+  }
+  if(!Number.isFinite(new Date(due).getTime()))return
+  if(repeat!=='once')due=nextOccurrenceAt(due,repeat,{now,timeZone:'UTC'})
+  if(due>now)return due
+}
 
 // A paused game must not fire wall-clock timeouts. The simulator calls
 // fire(now) with its own clock. Task and recurrence transitions are upstream.

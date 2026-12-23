@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 const id=process.argv[2]||'controls'
 if(!/^[a-z0-9-]+$/.test(id))throw Error('invalid_run')
 const run=async({browser,freshSession,page,click,shot,delay,log,one,sent,pcm,until,errors})=>{
-  const data={at:new Date().toISOString(),browser:browser.version(),...stamp(),checks:[],turns:[]}
+  const data={at:new Date().toISOString(),browser:await browser.version(),...stamp(),checks:[],turns:[]}
   const check=(name,ok)=>{data.checks.push({name,ok:!!ok});assert.ok(ok,name)}
   const frame=(offset,type,match=()=>true)=>log.slice(offset).find(x=>x.frame?.type===type&&match(x.frame))?.frame
   const event=(offset,type)=>log.slice(offset).find(x=>x.event?.type===type)?.event
@@ -14,7 +14,7 @@ const run=async({browser,freshSession,page,click,shot,delay,log,one,sent,pcm,unt
     await page.evaluate(()=>window.sim.deny=false)
     await click('start')
     await until(()=>log.slice(before).find(x=>x.type==='started'),99000,'start')
-    await page.waitForSelector('.live.ready')
+    await page.waitForSelector('.live.ready',{visible:true})
     await delay(550)
   }
   const say=async text=>{
@@ -55,28 +55,28 @@ const run=async({browser,freshSession,page,click,shot,delay,log,one,sent,pcm,unt
     check('barge-state',one('state').state.vehicle.rearTemp===22&&/22|二十二/.test(heard.answer))
     await click('experiments')
     await click('lab')
-    await page.waitForSelector('#turn')
+    await page.waitForSelector('#turn',{visible:true})
     await page.locator('[data-action=review][data-label="正确"]').click()
     await until(()=>one('report')?.feedback.some(r=>r.label==='正确'&&r.n===1),5000,'review')
     check('review-id',one('report').lastReviews[0].turn===heard.turn)
-    await page.locator('[data-action=review][data-label="正确"]').scrollIntoViewIfNeeded()
+    await page.$eval('[data-action=review][data-label="正确"]',el=>el.scrollIntoView({block:'nearest'}))
     await shot('14-起播与人工标注')
     await click('close')
     const before=log.length
     await click('settings')
-    await page.selectOption('#speaker','cove')
+    await page.select('#speaker','cove')
     await until(()=>frame(before,'ready',f=>f.voice==='cove'),94000,'voice-switch')
     await click('close')
-    await page.waitForSelector('.live.ready')
+    await page.waitForSelector('.live.ready',{visible:true})
     await delay(500)
     await ask('后排再升高一度。')
     check('voice-context',one('state').state.vehicle.rearTemp===23&&one('state').state.vehicle.acTemp===25)
     let q=await say('帮我点一杯茉莉轻乳茶。')
     await finish(q)
-    await page.waitForSelector('#notices .notice')
+    await page.waitForSelector('#notices .notice',{visible:true})
     data.initialOrder=one('state').state.order.status
     if(data.initialOrder==='selecting'){
-      check('lookup-no-grant',!event(q.n,'permission.pending')&&!(await page.locator('#notices').innerText()).includes('待语音确认'))
+      check('lookup-no-grant',!event(q.n,'permission.pending')&&!(await page.$eval('#notices',el=>el.innerText)).includes('待语音确认'))
       q=await say('请把一杯茉莉轻乳茶加入购物车，再告诉我总价。')
       await finish(q)
     }
@@ -88,15 +88,15 @@ const run=async({browser,freshSession,page,click,shot,delay,log,one,sent,pcm,unt
     const basket=one('state').state.order
     check('edit-grant',event(edited.n,'permission.expired')&&event(edited.n,'permission.pending')&&!event(edited.n,'permission.used'))
     check('edit-total',basket.status==='awaiting_confirm'&&basket.preview.items.length===1&&basket.preview.items[0].quantity===2&&basket.preview.total===36&&basket.preview.fee===0)
-    check('edit-facts',/36|三十六/.test(receipt.answer)&&(await page.locator('#notices').innerText()).includes('36'))
+    check('edit-facts',/36|三十六/.test(receipt.answer)&&(await page.$eval('#notices',el=>el.innerText)).includes('36'))
     await click('detailsJob')
-    check('edit-panel',/免配送费/.test(await page.locator('#panel').innerText()))
+    check('edit-panel',/免配送费/.test(await page.$eval('#panel',el=>el.innerText)))
     await shot('17-数量改口')
     await click('close')
     const mutedAt=log.length
     await click('mute')
     await until(()=>event(mutedAt,'permission.expired'),4500,'expiration')
-    await page.waitForSelector('#notices .notice',{state:'hidden'})
+    await page.waitForSelector('#notices .notice',{hidden:true})
     const n=pcm().packets
     await delay(550)
     check('mute-releases',await page.evaluate(()=>window.sim.tracks.every(t=>t.readyState==='ended'))&&n===pcm().packets)
@@ -106,7 +106,7 @@ const run=async({browser,freshSession,page,click,shot,delay,log,one,sent,pcm,unt
     check('stale-order',one('state').state.order.status!=='completed'&&!event(lost.n,'permission.used'))
     const trip=one('session').id,mark=log.length
     await page.reload()
-    await page.waitForSelector('#loading',{state:'hidden'})
+    await page.waitForSelector('#loading',{hidden:true})
     const resumed=await until(()=>log.slice(mark).find(x=>x.type==='session'),8500,'resume')
     check('same-trip',resumed.id===trip&&resumed.resumed&&resumed.active)
     check('private-rejoin',resumed.muted&&!await page.evaluate(()=>window.sim.count))
@@ -122,10 +122,10 @@ const run=async({browser,freshSession,page,click,shot,delay,log,one,sent,pcm,unt
     await click('lab')
     await page.locator('#tabs [data-action=history]').click()
     await page.locator('[data-action=inspect][data-id="'+trip+'"]').click()
-    await page.waitForSelector('#turn')
-    await page.selectOption('#turn',String(heard.turn))
-    await page.locator('[data-action=review].selected').waitFor()
-    check('no-transcript',!await page.locator('#panel .utterance').count())
+    await page.waitForSelector('#turn',{visible:true})
+    await page.select('#turn',String(heard.turn))
+    await page.waitForSelector('[data-action=review].selected',{visible:true})
+    check('no-transcript',!await page.$$eval('#panel .utterance',nodes=>nodes.length))
     await page.locator('[data-action=review][data-label="时延"]').click()
     await until(()=>one('report').feedback.some(r=>r.label==='时延'&&r.n===1),4500,'historical-review')
     check('review-replaced',one('report').feedback.length===1)

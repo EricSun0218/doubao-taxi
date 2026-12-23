@@ -22,7 +22,7 @@ export function registerTools(scoped, definitions, dispatch) {
     const { name, description, inputSchema } = spec
     const parameters = { ...inputSchema, additionalProperties: false }
     scoped.tools.register({
-      name, description, host: 'independent',
+      name, description, host: 'independent',isConcurrencySafe:spec.isConcurrencySafe,
       parameters,
       output: {
         schema: { type: 'object', properties: {}, additionalProperties: true },
@@ -50,7 +50,8 @@ export async function mountHarness({ definitions, dispatch, model = currentModel
     const handle = await ctx.agents.create({
       sessionId: randomUUID(),
       agentOptions: { provider: 'deepseek', model },
-      setup: scoped => registerTools(scoped, definitions, dispatch)
+      // Ride orders writes per shared resource, across batches and callers.
+      setup: scoped => registerTools(scoped,definitions.map(spec=>({...spec,isConcurrencySafe:()=>true})),dispatch)
     })
     const { agent } = handle
     const toolStep = ToolStep.capture(ctx.tools, agent)
